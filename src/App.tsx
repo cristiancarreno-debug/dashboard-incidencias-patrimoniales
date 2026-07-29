@@ -1,3 +1,4 @@
+import { useState, useCallback } from 'react';
 import { useIncidenciasQuery } from './hooks/useIncidenciasQuery';
 import { useFilters } from './hooks/useFilters';
 import { useMetrics } from './hooks/useMetrics';
@@ -55,6 +56,17 @@ function getNextUpdate(): string {
 
 function App() {
   const { incidencias: allIncidencias, lastUpdated, isLoading, refetch } = useIncidenciasQuery();
+  const [refreshState, setRefreshState] = useState<'idle' | 'loading' | 'done'>('idle');
+
+  const handleRefresh = useCallback(async () => {
+    setRefreshState('loading');
+    try {
+      await refetch();
+    } finally {
+      setRefreshState('done');
+      setTimeout(() => setRefreshState('idle'), 3000);
+    }
+  }, [refetch]);
 
   const {
     filtros,
@@ -116,10 +128,13 @@ function App() {
             <p className="text-sm font-medium text-content-secondary">{lastUpdated}</p>
             <p className="text-xs text-content-tertiary mt-1">Próxima: {getNextUpdate()}</p>
             <button
-              onClick={() => { refetch(); }}
-              className="mt-1 px-3 py-1.5 text-xs bg-bolivar-500 text-white rounded-lg hover:bg-bolivar-700 transition-colors font-medium"
+              onClick={handleRefresh}
+              disabled={refreshState === 'loading'}
+              className="mt-1 px-3 py-1.5 text-xs bg-bolivar-500 text-white rounded-lg hover:bg-bolivar-700 transition-colors font-medium disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              Actualizar ahora
+              {refreshState === 'loading' && 'Verificando...'}
+              {refreshState === 'done' && '✓ Datos al día'}
+              {refreshState === 'idle' && 'Actualizar ahora'}
             </button>
           </div>
         </div>

@@ -12,7 +12,7 @@ interface UseIncidenciasQueryReturn {
   /** Indica si ocurrió un error en la carga */
   isError: boolean;
   /** Función para forzar una recarga de datos */
-  refetch: () => void;
+  refetch: () => Promise<void>;
 }
 
 const FIVE_MINUTES = 300_000;
@@ -47,6 +47,6 @@ export function useIncidenciasQuery(): UseIncidenciasQueryReturn {
     lastUpdated,
     isLoading,
     isError,
-    refetch: () => { refetch(); },
+    refetch: async () => { await refetch(); },
   };
 }
