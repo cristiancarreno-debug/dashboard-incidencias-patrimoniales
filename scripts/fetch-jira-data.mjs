@@ -187,6 +187,18 @@ function clasificar(issue) {
     };
   }
 
+  // CASO 2a: Tribu/Squad vacía y cumple el criterio de Arrendamiento (2024-2025)
+  if (anioCreacion <= ARRENDAMIENTO_CRITERIO_HASTA_ANIO && arrendamientoKeys.has(issue.key)) {
+    const tribuSquad = derivarTribuSquad('Arrendamiento');
+    return {
+      key: issue.key, summary, status,
+      assignee: fields.assignee?.displayName || null,
+      createdDate: fields.created, resolvedDate: fields.resolutiondate || null,
+      producto: 'Arrendamiento', tribu: tribuSquad.tribu, squad: tribuSquad.squad, plataforma: 'SAI',
+      grupoAsignacion: fields.customfield_10439?.value || 'Sin asignar',
+      jiraUrl: `${JIRA_BASE_URL}/browse/${issue.key}`,
+    };
+  }
   // CASO 2: Tribu/Squad vacía → fallback por keywords en TODOS los campos
   const textoCompleto = `${summary} ${description} ${commentText}`.toLowerCase();
 
@@ -413,6 +425,22 @@ const SQUAD_QUERIES = [
 /** Map de issue key → producto pre-etiquetado por query de squad hijo */
 const preTaggedProducts = new Map();
 
+/**
+ * Criterio de Arrendamiento (aplicación SAI) para 2024-2025, cuando la Tribu/Squad de Jira está vacía.
+ * Reproduce el informe de referencia: summary con SAI, Arrendamiento, Libertador o SIOS,
+ * o Categoría/Ítem = Aplicaciones Empresariales → SAI, SAI WEB o SIOS.
+ */
+const ARRENDAMIENTO_CRITERIO_JQL = [
+  'summary ~ "SAI"', 'summary ~ "arrendamiento"', 'summary ~ "libertador"', 'summary ~ "SIOS"',
+  'cf[10409] in cascadeOption("Aplicaciones Empresariales", "SAI")',
+  'cf[10409] in cascadeOption("Aplicaciones Empresariales", "SAI WEB")',
+  'cf[10409] in cascadeOption("Aplicaciones Empresariales", "SIOS")',
+].join(' OR ');
+/** Último año en que aplica el criterio de Arrendamiento por texto/ítem (2026+ usa Tribu/Squad de Jira) */
+const ARRENDAMIENTO_CRITERIO_HASTA_ANIO = 2025;
+/** Keys de issues que cumplen el criterio de Arrendamiento */
+const arrendamientoKeys = new Set();
+
 async function fetchAllIncidencias() {
   const baseFilter = `project = MDSB AND issuetype = Incident AND status != "Cancelado"`;
   const seenKeys = new Set();
@@ -531,6 +559,20 @@ async function fetchAllIncidencias() {
     await new Promise(r => setTimeout(r, 200));
   }
 
+  // FASE 5: Arrendamiento (SAI) 2024-2025 con el criterio del informe de referencia
+  console.log('Fase 5: Consultando Arrendamiento (SAI) 2024-2025...');
+  try {
+    const jql = `${baseFilter} AND (${ARRENDAMIENTO_CRITERIO_JQL}) AND created >= "2024-01-01" AND created < "${ARRENDAMIENTO_CRITERIO_HASTA_ANIO + 1}-01-01" ORDER BY created DESC`;
+    const issues = await fetchWithJQL(jql);
+    let n = 0;
+    for (const issue of issues) {
+      arrendamientoKeys.add(issue.key);
+      if (!seenKeys.has(issue.key)) { seenKeys.add(issue.key); allIssues.push(issue); n++; }
+    }
+    console.log(`  Arrendamiento: ${issues.length} issues (+${n} nuevas)`);
+  } catch (err) {
+    console.error(`  ❌ Arrendamiento: ${err.message.slice(0, 100)}`);
+  }
   console.log(`\nTotal: ${allIssues.length} incidencias extraídas.`);
   console.log(`Pre-etiquetadas por squad hijo: ${preTaggedProducts.size}`);
   return allIssues;
