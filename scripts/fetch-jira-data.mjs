@@ -205,7 +205,7 @@ function clasificar(issue) {
   // Para 2024 y 2025: usar keywords de confianza media (más amplio)
   if (anioCreacion <= 2025) {
     const producto = identificarProductoConfianzaMedia(textoCompleto);
-    if (producto) {
+    if (producto && !(producto === 'Arrendamiento' && !arrendamientoKeys.has(issue.key))) {
       const tribuSquad = derivarTribuSquad(producto);
       const plataforma = determinarPlataforma(summary);
       return {
@@ -221,7 +221,8 @@ function clasificar(issue) {
 
   // Para 2025+: usar keywords de alta confianza (más estricto)
   const producto = identificarProductoGeneral(textoCompleto);
-  if (producto) {
+  const esArrendamientoFueraDeCriterio = producto === 'Arrendamiento' && anioCreacion <= ARRENDAMIENTO_CRITERIO_HASTA_ANIO && !arrendamientoKeys.has(issue.key);
+  if (producto && !esArrendamientoFueraDeCriterio) {
     const tribuSquad = derivarTribuSquad(producto);
     const plataforma = determinarPlataforma(summary);
     return {
