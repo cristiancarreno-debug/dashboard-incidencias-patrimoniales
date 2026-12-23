@@ -2,7 +2,7 @@
  * Script de extracción de datos de Jira para el Dashboard de Incidencias Patrimoniales.
  * Lógica: el Squad es el valor HIJO de customfield_27826 (la tribu se deriva del squad). Squads fuera de la lista se excluyen.
  * Keywords solo para el producto dentro del squad o, si el squad está vacío, para el fallback producto → squad.
- * La lógica pura vive en squads.mjs (con pruebas en squads.test.mjs).
+ * La lógica pura vive en squads.mjs y exclusiones.mjs (con pruebas en squads.test.mjs y exclusiones.test.mjs).
  */
 
 import https from 'https';
@@ -13,6 +13,7 @@ import {
   SIN_IDENTIFICAR, normalizarSquad, tribuDeSquad, resolverSquad,
   derivarTribuSquadPorProducto, determinarProductoDentroDeSquad,
 } from './squads.mjs';
+import { MOTIVO, motivoExclusion, adfATextoPlano } from './exclusiones.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -70,6 +71,35 @@ function extractTextFromADF(adf) {
 
 /** Conteo de incidencias excluidas por tener un squad fuera de la lista (valor → cantidad) */
 const excluidosPorSquad = new Map();
+
+/** Conteo de incidencias excluidas por las reglas de exclusiones.mjs (motivo → cantidad) y sus keys */
+const excluidosPorMotivo = new Map(Object.values(MOTIVO).map(m => [m, []]));
+
+/**
+ * Aplica las reglas de exclusión (PIPOL, Sin identificar 2024, equipos/accesos 2025-26) a una incidencia ya clasificada.
+ * @param {object} issue Issue de Jira (aporta la descripción, que no viaja en el JSON publicado).
+ * @param {object|null} inc Incidencia clasificada o null si ya se excluyó antes.
+ * @returns {object|null} La incidencia o null si se excluye.
+ */
+function aplicarExclusiones(issue, inc) {
+  if (!inc) return null;
+  const motivo = motivoExclusion(inc, { descripcion: adfATextoPlano(issue.fields.description) });
+  if (!motivo) return inc;
+  excluidosPorMotivo.get(motivo).push(inc.key);
+  return null;
+}
+
+/** Registra en el log los conteos excluidos por cada motivo (y las keys de equipos/accesos para auditar el criterio). */
+function registrarExclusiones() {
+  const etiquetas = {
+    [MOTIVO.SIN_IDENTIFICAR_2024]: 'Sin identificar 2024',
+    [MOTIVO.EQUIPOS_ACCESOS]: 'Sin identificar 2025-26 de equipos/accesos',
+    [MOTIVO.PIPOL]: 'PIPOL / SOFTWARE PIPOL',
+  };
+  for (const [motivo, keys] of excluidosPorMotivo) console.log(`  Excluidas por ${etiquetas[motivo]}: ${keys.length}`);
+  const equipos = excluidosPorMotivo.get(MOTIVO.EQUIPOS_ACCESOS);
+  if (equipos.length > 0) console.log(`  Keys descartadas por equipos/accesos: ${equipos.join(', ')}`);
+}
 
 /**
  * Construye el registro clasificado final.
@@ -546,7 +576,7 @@ async function fetchAllIncidencias() {
 async function main() {
   try {
     const rawIssues = await fetchAllIncidencias();
-    const incidencias = rawIssues.map(clasificar).filter(Boolean).filter(inc => {
+    const incidencias = rawIssues.map(issue => aplicarExclusiones(issue, clasificar(issue))).filter(Boolean).filter(inc => {
       // Excluir producto Vida (no es de patrimoniales)
       if (inc.producto === 'Vida') return false;
       // Excluir Jelpit Conjuntos
@@ -580,6 +610,7 @@ async function main() {
     fs.mkdirSync(path.dirname(outputPath), { recursive: true });
     fs.writeFileSync(outputPath, JSON.stringify(output, null, 2));
 
+    registrarExclusiones();
     for (const [valor, n] of excluidosPorSquad) console.log(`  Excluidas por squad fuera de lista "${valor}": ${n}`);
     console.log(`\n✅ ${incidencias.length} incidencias clasificadas de ${rawIssues.length} consultadas`);
   } catch (error) {
