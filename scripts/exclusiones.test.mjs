@@ -19,6 +19,11 @@ const PYG_DESCARGA = `${PLANTILLA}\n**Procedimientos Adicionales Relacionar la t
 const PYG_ACCESO = `${PLANTILLA}\n**Reporte**: No puedo abrir en tronador PYG de los clientes, y como director comercial debo tener acceso para analizar solicitudes de descuentos en pólizas de salud, vida y autos, ya que me genera el siguiente aviso de error:\nSe toma equipo en remoto, se realiza soporte básico al equipo, pero la falla persiste.`;
 const NEGOCIO = `${PLANTILLA}\n**Reporte**: “error en tesorería“ La póliza multirriesgo fue anulada desde inicio de vigencia y la factura quedó con valor errado.`;
 
+/** Motivo de exclusión sin la regla final `sin-producto` (para probar las demás reglas sobre tickets Sin identificar). */
+const motivoSinRegistroFinal = (i, contexto) => {
+  const motivo = motivoExclusion(i, contexto);
+  return motivo === MOTIVO.SIN_PRODUCTO ? null : motivo;
+};
 const inc = (extra) => ({ key: 'MDSB-1', summary: 'INC-SOFTWARE-TRONADOR', createdDate: '2026-03-17T08:55:44.293-0500', grupoAsignacion: 'Tribu de Desarrollo', ...CLASIFICADA, ...extra });
 
 test('ejemplo MDSB-1004245 (PYG no abre) se descarta por equipos/accesos', () => {
@@ -33,23 +38,23 @@ test('ejemplo MDSB-1016069 (no puedo abrir PYG, requiere acceso) se descarta aun
 
 test('Sin identificar 2025/2026 de proceso de negocio se conserva', () => {
   for (const createdDate of ['2025-06-01T10:00:00.000-0500', '2026-02-01T10:00:00.000-0500']) {
-    assert.equal(motivoExclusion(inc({ ...SIN, createdDate }), { descripcion: NEGOCIO }), null);
+    assert.equal(motivoSinRegistroFinal(inc({ ...SIN, createdDate }), { descripcion: NEGOCIO }), null);
   }
 });
 
 test('la plantilla del formulario no dispara equipos/accesos en un ticket de negocio', () => {
-  assert.equal(motivoExclusion(inc({ ...SIN }), { descripcion: PLANTILLA }), null);
+  assert.equal(motivoSinRegistroFinal(inc({ ...SIN }), { descripcion: PLANTILLA }), null);
   assert.ok(!limpiarDescripcion(PLANTILLA).includes('equipo'));
 });
 
 test('correos y URLs de contacto no cuentan como señal (p. ej. gmail.com)', () => {
   const descripcion = `${PLANTILLA}\ncontacto@gmail.com\nhttps://example.com/gmail/login\nSe presenta error 95 al imprimir el avalúo.`;
-  assert.equal(motivoExclusion(inc({ ...SIN }), { descripcion }), null);
+  assert.equal(motivoSinRegistroFinal(inc({ ...SIN }), { descripcion }), null);
 });
 
 test('un término de negocio veta el descarte aunque haya señal de acceso', () => {
   const descripcion = `${PLANTILLA}\nNo puedo abrir la cotización, error al emitir la póliza.`;
-  assert.equal(motivoExclusion(inc({ ...SIN }), { descripcion }), null);
+  assert.equal(motivoSinRegistroFinal(inc({ ...SIN }), { descripcion }), null);
 });
 
 test('el grupo Gestor de Usuarios descarta si no hay términos de negocio', () => {
@@ -121,8 +126,8 @@ test('ejemplo MDSB-1074973 (clave de asesor) se descarta aunque el summary diga 
 test('nombres de módulo en el summary (Cotizadores, SIMON WEB EMISION) no vetan; el proceso de negocio sí', () => {
   const acceso = 'No puedo ingresar, olvidé mi contraseña.';
   assert.equal(motivoExclusion(inc({ ...SIN, summary: 'INC-SOFTWARE-SIMON WEB EMISION-TRONADOR' }), { descripcion: acceso }), MOTIVO.EQUIPOS_ACCESOS);
-  assert.equal(motivoExclusion(inc({ ...SIN, summary: 'INC-SOFTWARE-SIMON - Cotizadores' }), { descripcion: `${acceso}\nError al cotizar la póliza.` }), null);
-  assert.equal(motivoExclusion(inc({ ...SIN, summary: 'INC-SOFTWARE-SIMON - Cotizadores' }), { descripcion: `${acceso}\nLa cotización queda en blanco.` }), null);
+  assert.equal(motivoSinRegistroFinal(inc({ ...SIN, summary: 'INC-SOFTWARE-SIMON - Cotizadores' }), { descripcion: `${acceso}\nError al cotizar la póliza.` }), null);
+  assert.equal(motivoSinRegistroFinal(inc({ ...SIN, summary: 'INC-SOFTWARE-SIMON - Cotizadores' }), { descripcion: `${acceso}\nLa cotización queda en blanco.` }), null);
 });
 test('CIA 2 se reconoce con variantes de espacios, guion y mayúsculas', () => {
   for (const t of ['CIA 2', 'cia2', 'CIA-2', 'CIA  2', 'Cia_2', 'TRONADOR CIA 2', 'Aplicaciones Empresariales - TRONADOR CIA 2', 'CIA 2-3', 'CIA 2 Y 3']) {
@@ -162,7 +167,7 @@ test('señales de acceso a PYG: solo la descarga/visualización también basta; 
   const i = inc({ ...SIN, summary: 'INC-SOFTWARE-TRONADOR' });
   assert.equal(motivoExclusion(i, { descripcion: 'Presento error al visualizar el archivo del PYG.' }), MOTIVO.EQUIPOS_ACCESOS);
   assert.equal(motivoExclusion(i, { descripcion: 'Al descargar el PYG sale error y no abre.' }), MOTIVO.EQUIPOS_ACCESOS);
-  assert.equal(motivoExclusion(i, { descripcion: 'Recibí el acceso, pero la factura de la póliza anulada sale con valor errado.' }), null);
+  assert.equal(motivoSinRegistroFinal(i, { descripcion: 'Recibí el acceso, pero la factura de la póliza anulada sale con valor errado.' }), null);
 });
 test('Oracle IPM / Stelent / Stellent: variantes y MDSB-1113280', () => {
   for (const t of ['INC-SOFTWARE-Oracle IPM - Stelent-CH', 'Oracle IPM', 'ORACLE-IPM', 'INC-SOFTWARE-STELENT', 'Stellent no funciona', 'stéllent']) {
@@ -239,4 +244,106 @@ test('app-batch: NO excluye "SIMON TEXTO TRONADOR" sin BATCH ni otras aplicacion
     assert.equal(motivoExclusion(inc({ ...CLASIFICADA, summary: 'Error en cotización' }), { descripcion: `Indicar aplicación afectada: ${app}` }), null, app);
   }
   assert.equal(motivoExclusion(inc({ ...CLASIFICADA, summary: 'X' }), { descripcion: PLANTILLA }), null);
+});
+
+const SOLICITUD_DRIVE = [
+  '**Datos Contacto:**', 'Nombres y Apellidos: Persona Prueba', 'Correo electrónico: persona@example.com',
+  'Procedimientos Adicionales (Relacionar la transacción (paso a paso) en la cual se genera el error.', 'Reporte:',
+  '**“Error en Jira No se envía Solicitud de transferencia de información de Exfuncionarios”**',
+  'Estoy intentando solicitar por el aplicativo Jira la transferencia de información de Drive de Exfuncionarios y sale el error "No se ha podido enviar la solicitud. Este formulario contiene un campo oculto que no tiene un valor por defecto configurado". Necesito solicitar el acceso al Drive del Exfuncionario para copias de documentación.',
+  '---', 'APLICATIVO:', 'ERROR:', 'DESCRIPCIÓN:', 'SOLUCIÓN:', '---',
+].join('\n');
+test('ejemplo MDSB-955833 (error al solicitar en Jira el acceso al Drive de exfuncionarios) se descarta por equipos/accesos', () => {
+  const i = inc({ ...SIN, createdDate: '2026-01-05T12:16:36.782-0500', summary: 'Error en Jira No se envía Solicitud de transferencia de información de Exfuncionarios ', grupoAsignacion: 'Mesa Soporte Tecnológico Validaciones' });
+  assert.equal(motivoExclusion(i, { descripcion: SOLICITUD_DRIVE, categoria: 'Aplicaciones Empresariales' }), MOTIVO.EQUIPOS_ACCESOS);
+});
+test('"solicitar el acceso" con un proceso de negocio sigue vetado y una incidencia ya identificada no se descarta', () => {
+  const negocio = `${SOLICITUD_DRIVE}\nAdemás la póliza fue anulada y la factura quedó con valor errado.`;
+  const i = inc({ ...SIN, summary: 'Error en Jira No se envía Solicitud' });
+  assert.equal(motivoSinRegistroFinal(i, { descripcion: negocio }), null);
+  assert.equal(motivoExclusion(inc({ summary: 'Error en Jira No se envía Solicitud' }), { descripcion: SOLICITUD_DRIVE }), null);
+});
+test('casos de negocio sin señal de acceso (MDSB-1123806, MDSB-1115602, MDSB-1092296) no se descartan por equipos/accesos', () => {
+  const esperados = [MOTIVO.SIN_PRODUCTO, MOTIVO.APPS_NO_PATRIMONIALES, MOTIVO.SERVICIO_TRANSVERSAL];
+  const casos = [
+    ['INC-SOFTWARE-SIMON WEB | Error deducible póliza 154 endoso 1', 'Indicar aplicación afectada: SIMON WEB\nReporte: Deducibles diferente en el PDF vs. Tronador', 'Sin asignar'],
+    ['Revisión de comportamiento SARLAFT_ Reportes', 'revisar el comportamiento de los casos según reporte de SARLAFT 4.0 (Reemplazo URL Conocimiento)', 'Tribu de Desarrollo'],
+    ['Riesgo operativo crítico en servicio commons-prod-java-comunes-poliza_administracion', 'servicio con tareas ECS fallidas, health check 404, endpoint de cotizacion pdf lento', 'Tribu de Desarrollo'],
+  ];
+  casos.forEach(([summary, descripcion, grupoAsignacion], n) => {
+    const i = inc({ ...SIN, createdDate: '2026-09-01T10:00:00.000-0500', summary, grupoAsignacion });
+    assert.equal(motivoExclusion(i, { descripcion, categoria: 'Aplicaciones Empresariales' }), esperados[n], summary);
+  });
+});
+const ANTES = { createdDate: '2025-06-01T10:00:00.000-0500' };
+test('apps-no-patrimoniales: una Sin identificar de cualquier año se excluye (sin descripción: summary de software)', () => {
+  for (const createdDate of ['2024-03-01T10:00:00.000-0500', '2025-06-01T10:00:00.000-0500', '2026-03-01T10:00:00.000-0500']) {
+    assert.equal(motivoExclusion(inc({ ...SIN, createdDate, summary: 'INC-SOFTWARE-Imagine' }), {}), MOTIVO.APPS_NO_PATRIMONIALES, createdDate);
+  }
+  const i = inc({ ...SIN, summary: 'Error', grupoAsignacion: 'Tribu de Desarrollo' });
+  assert.equal(motivoExclusion(i, { descripcion: 'Indicar aplicación afectada: Pago en Línea\nReporte' }), MOTIVO.APPS_NO_PATRIMONIALES);
+  assert.equal(motivoExclusion(i, { categoria: 'Aplicaciones Empresariales - SARLAFT' }), MOTIVO.APPS_NO_PATRIMONIALES);
+});
+test('apps-no-patrimoniales: manda Jira, un squad válido informado nunca se excluye por aplicación', () => {
+  const i = inc({ ...CLASIFICADA, summary: 'INC-SOFTWARE-Imagine' });
+  assert.equal(motivoExclusion(i, { squadJira: true }), null);
+  assert.equal(motivoExclusion(i, { squadJira: false }), MOTIVO.APPS_NO_PATRIMONIALES);
+  assert.equal(motivoExclusion(inc({ ...SIN, summary: 'INC-SOFTWARE-Imagine' }), { squadJira: true }) === MOTIVO.APPS_NO_PATRIMONIALES, false);
+});
+test('apps-no-patrimoniales: las apps con más de 20 clasificadas (Pago en Línea) solo se excluyen en Sin identificar', () => {
+  const clasificada = inc({ ...CLASIFICADA, producto: 'SOAT', summary: 'INC-SOFTWARE-Pago en Línea' });
+  assert.equal(motivoExclusion(clasificada, {}), null);
+  assert.equal(motivoExclusion(inc({ ...CLASIFICADA, producto: 'Autos', summary: 'INC-SOFTWARE-Pago en Linea' }), {}), null);
+  assert.equal(motivoExclusion(inc({ ...SIN, summary: 'INC-SOFTWARE-Pago en Línea' }), {}), MOTIVO.APPS_NO_PATRIMONIALES);
+  assert.equal(motivoExclusion(inc({ ...CLASIFICADA, summary: 'INC-SOFTWARE-SARLAFT' }), {}), MOTIVO.APPS_NO_PATRIMONIALES);
+});
+test('apps-no-patrimoniales: texto libre de una incidencia de negocio no se excluye por la app', () => {
+  const i = inc({ ...CLASIFICADA, summary: 'Error en Jira No se envía Solicitud' });
+  assert.equal(motivoExclusion(i, {}), null);
+  assert.equal(motivoExclusion(inc({ ...CLASIFICADA, summary: 'Error cotizador autos davivienda' }), {}), null);
+});
+test('Libertador 2026 sin squad en Jira se excluye; con squad en Jira, en 2025 o como subcadena no', () => {
+  const s2026 = { ...SIN, createdDate: '2026-02-01T10:00:00.000-0500' };
+  assert.equal(motivoExclusion(inc({ ...s2026, summary: 'Requiero acceso al Gateway del Libertador' }), {}), MOTIVO.LIBERTADOR_2026);
+  assert.equal(motivoExclusion(inc({ ...s2026, summary: 'Error', grupoAsignacion: 'Tribu de Desarrollo' }), { descripcion: 'Indicar aplicación afectada: El Libertador' }), MOTIVO.LIBERTADOR_2026);
+  assert.equal(motivoExclusion(inc({ ...CLASIFICADA, createdDate: '2026-02-01T10:00:00.000-0500', summary: 'Facturación El Libertador' }), {}), MOTIVO.LIBERTADOR_2026);
+  assert.equal(motivoExclusion(inc({ ...CLASIFICADA, createdDate: '2026-02-01T10:00:00.000-0500', summary: 'Facturación El Libertador' }), { squadJira: true }), null);
+  assert.equal(motivoExclusion(inc({ ...s2026, summary: 'portal https://botonpse.ellibertador.com falla' }), {}), MOTIVO.SIN_PRODUCTO);
+});
+test('Libertador 2024-2025 (SAI) NO se excluye: sigue clasificado como Arrendamiento - SAI', () => {
+  const arrendamiento = { producto: 'Arrendamiento', tribu: 'Arrendamiento', squad: 'Arrendamiento - SAI' };
+  for (const createdDate of ['2024-06-01T10:00:00.000-0500', '2025-06-01T10:00:00.000-0500']) {
+    assert.equal(motivoExclusion(inc({ ...arrendamiento, createdDate, summary: 'INC-SOFTWARE-SAI Facturación para el Libertador' }), {}), null, createdDate);
+  }
+});
+test('servicio-transversal: solo Sin identificar; commons-prod, servicio(s) comunes y "Tribu de Desarrollo Comunes"', () => {
+  const casos = [
+    'Riesgo operativo crítico en servicio commons-prod-java-comunes-poliza_administracion', 'INC - Falla Servicios Commons - MASIVO',
+    'Falla del servicio comunes', 'Revisión de la Tribu de Desarrollo Comunes', 'INC- Masivo - comunes-documentos-archivos-filenet-ms', 'INC-SOFTWARE-Comunes-MASTER',
+  ];
+  for (const summary of casos) {
+    assert.equal(motivoExclusion(inc({ ...SIN, summary }), {}), MOTIVO.SERVICIO_TRANSVERSAL, summary);
+    assert.equal(motivoExclusion(inc({ ...CLASIFICADA, summary }), {}), null, `clasificada: ${summary}`);
+  }
+  assert.notEqual(motivoExclusion(inc({ ...SIN, summary: 'Error en zonas comunes de la copropiedad' }), {}), MOTIVO.SERVICIO_TRANSVERSAL);
+});
+test('Sin identificar 2025: el grupo de asignación no válido se excluye con motivo propio; no toca clasificadas', () => {
+  const si = (grupoAsignacion, extra = {}) => inc({ ...SIN, ...ANTES, summary: 'Error en proceso', grupoAsignacion, ...extra });
+  for (const grupo of ['Mesa Soporte Tecnológico', 'Soporte DBA - SB', 'Infraestructura Cloud', 'SB - Incident Management ', 'Estabilización']) {
+    assert.equal(motivoExclusion(si(grupo), {}), MOTIVO.SIN_IDENTIFICAR_2025_GRUPO, grupo);
+  }
+  for (const grupo of ['Tribu de Desarrollo', 'Especialistas N1', 'Analítica', 'Mesa Soporte Tecnológico Validaciones', 'Sin asignar']) {
+    assert.equal(motivoExclusion(si(grupo), {}), MOTIVO.SIN_PRODUCTO, grupo);
+  }
+  assert.equal(motivoExclusion(inc({ ...CLASIFICADA, ...ANTES, grupoAsignacion: 'Soporte DBA - SB' }), {}), null);
+});
+test('sin-producto: 2025 y 2026 que siguen Sin identificar se excluyen; 2024, clasificadas y Vida siguen su camino', () => {
+  for (const createdDate of ['2025-06-01T10:00:00.000-0500', '2026-06-01T10:00:00.000-0500']) {
+    assert.equal(motivoExclusion(inc({ ...SIN, createdDate, summary: 'Error en proceso' }), {}), MOTIVO.SIN_PRODUCTO, createdDate);
+  }
+  assert.equal(motivoExclusion(inc({ ...SIN, createdDate: '2024-06-01T10:00:00.000-0500', summary: 'Error en proceso' }), {}), MOTIVO.SIN_IDENTIFICAR_2024);
+  assert.equal(motivoExclusion(inc({ ...CLASIFICADA, summary: 'Error en proceso' }), {}), null);
+  assert.equal(motivoExclusion(inc({ ...SIN, producto: 'Vida', summary: 'Error en proceso' }), {}), null);
+  // Con squad válido en Jira el producto se asigna aguas arriba: `sin-producto` solo aplica con el squad vacío.
+  assert.equal(motivoExclusion(inc({ producto: SIN_IDENTIFICAR, tribu: 'Empresas', squad: 'Empresas', summary: 'Error en proceso' }), { squadJira: true }), null);
 });

@@ -45,6 +45,30 @@ export const PRODUCTO_SQUAD_DEFAULT = {
   'Arrendamiento': 'Arrendamiento - SAI',
 };
 
+/** Productos que puede tener cada squad válido (para restringir códigos y keywords cuando el producto no se determinó). */
+export const PRODUCTOS_POR_SQUAD = {
+  'Decenal y Maquinaria': new Set(['Decenal', 'Maquinaria']),
+  'Hogar': new Set(['Hogar']),
+  'Copropiedades': new Set(['Cuotas al día', 'Obra al día', 'Zonas comunes']),
+  'Masivos Digitales': new Set(['Hogar']),
+  'Vivienda': new Set(['Hogar', 'Obra al día', 'Zonas comunes', 'Cuotas al día', 'Decenal', 'Maquinaria']),
+  'Obra al día, Cuotas al día': new Set(['Cuotas al día', 'Obra al día', 'Zonas comunes']),
+  'Movilidad': new Set(['Autos', 'SOAT']),
+  'Flex': new Set(['Autos', 'SOAT']),
+  'Empresas': new Set(['Equipo Electrónico', 'All Risk', 'Cumplimiento', 'Pymes', 'Agro', 'Transporte']),
+  'Cumplimiento': new Set(['Cumplimiento']),
+  'Agro y Transporte': new Set(['Agro', 'Transporte']),
+  'Agro, Transporte y Pymes': new Set(['Agro', 'Transporte', 'Pymes']),
+  'Pymes': new Set(['Pymes']),
+  'Arrendamiento - SAI': new Set(['Arrendamiento']),
+};
+/** Producto por defecto de cada squad válido cuando no hay código ni keyword que lo determine. */
+export const PRODUCTO_DEFAULT_SQUAD = {
+  'Movilidad': 'Autos', 'Flex': 'Autos', 'Hogar': 'Hogar', 'Copropiedades': 'Cuotas al día',
+  'Obra al día, Cuotas al día': 'Cuotas al día', 'Decenal y Maquinaria': 'Decenal', 'Masivos Digitales': 'Hogar',
+  'Vivienda': 'Hogar', 'Empresas': 'All Risk', 'Cumplimiento': 'Cumplimiento', 'Agro y Transporte': 'Agro',
+  'Agro, Transporte y Pymes': 'Pymes', 'Pymes': 'Pymes', 'Arrendamiento - SAI': 'Arrendamiento',
+};
 /** Palabras clave que identifican el producto Vida (se excluye del análisis). */
 const KEYWORDS_VIDA = ['protección de crédito', 'proteccion de credito', 'protección de credito', 'proteccion de crédito', 'vida deudor', 'vida deudores'];
 const KEYWORDS_DECENAL = ['decenal', 'anticipo', 'seccion ii', 'sección ii', 'todo riesgo construc'];

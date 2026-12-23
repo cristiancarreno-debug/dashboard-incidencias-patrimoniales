@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "lint": "eslint .",
     "fetch-data": "node scripts/fetch-jira-data.mjs",
-    "test": "node --test scripts/squads.test.mjs scripts/exclusiones.test.mjs scripts/pymes.test.mjs scripts/motor-avaluos.test.mjs scripts/fallback-texto.test.mjs"
+    "test": "node --test scripts/squads.test.mjs scripts/exclusiones.test.mjs scripts/pymes.test.mjs scripts/motor-avaluos.test.mjs scripts/fallback-texto.test.mjs scripts/apps-no-patrimoniales.test.mjs scripts/codigos-productos.test.mjs"
   },
   "dependencies": {
     "@radix-ui/react-select": "2.1.6",

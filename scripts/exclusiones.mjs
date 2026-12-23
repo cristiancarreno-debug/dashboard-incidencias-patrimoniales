@@ -18,8 +18,20 @@
  * - `app-batch`: la frase completa "SIMON TEXTO TRONADOR BATCH" (proceso batch). "SIMON TEXTO TRONADOR" a secas y otras
  *   aplicaciones SIMON NO se excluyen por este motivo.
  * Coincidencia por palabra completa, sin tildes ni mayúsculas (no subcadenas).
+ * Después de `app-batch`:
+ * - `apps-no-patrimoniales`: lista cerrada de aplicaciones de otras áreas (salud/ARL, TI corporativa, administrativo y
+ *   financiero; ver apps-no-patrimoniales.mjs), de cualquier año. SALVAGUARDA: si Jira ya informa un squad válido
+ *   (`contexto.squadJira`), manda Jira y no se excluye. Las apps con más de 20 clasificadas en el JSON de referencia
+ *   (APPS_SOLO_SIN_IDENTIFICAR) se excluyen solo cuando el ticket es "Sin identificar".
+ * - `libertador-2026`: "Libertador" / "El Libertador" (palabra completa) en 2026+ con squad vacío en Jira. En 2024-2025
+ *   sigue la regla SAI (Arrendamiento - SAI).
+ * Solo para "Sin identificar", en este orden: 2024 (`sin-identificar-2024`), `servicio-transversal` (commons/comunes de
+ * infraestructura), `sin-identificar-2025-grupo` (2025 con grupo de asignación fuera de GRUPOS_VALIDOS, el mismo filtro de
+ * 2026+; un grupo vacío no se excluye), `equipos-accesos` y, al final, `sin-producto`: 2025/2026 con squad vacío en Jira que siguen sin producto
+ * tras todo el intento de clasificación (el dashboard no muestra "Sin identificar"; con squad válido se asigna producto aguas arriba).
  */
 import { SIN_IDENTIFICAR } from './squads.mjs';
+import { appNoPatrimonial, APPS_SOLO_SIN_IDENTIFICAR } from './apps-no-patrimoniales.mjs';
 
 /** Motivos de exclusión. */
 export const MOTIVO = Object.freeze({
@@ -28,9 +40,26 @@ export const MOTIVO = Object.freeze({
   APPS_OTRA_TRIBU: 'apps-otra-tribu',
   APPS_SIN_TRIBU: 'apps-sin-tribu',
   APP_BATCH: 'app-batch',
+  APPS_NO_PATRIMONIALES: 'apps-no-patrimoniales',
+  LIBERTADOR_2026: 'libertador-2026',
+  SERVICIO_TRANSVERSAL: 'servicio-transversal',
   SIN_IDENTIFICAR_2024: 'sin-identificar-2024',
+  SIN_IDENTIFICAR_2025_GRUPO: 'sin-identificar-2025-grupo',
   EQUIPOS_ACCESOS: 'equipos-accesos',
+  SIN_PRODUCTO: 'sin-producto',
 });
+/** Grupos de asignación válidos (≥2026 para toda incidencia; 2025 solo para las "Sin identificar"). */
+export const GRUPOS_VALIDOS = Object.freeze(['Tribu de Desarrollo', 'Especialistas N1', 'Analítica', 'Mesa Soporte Tecnológico Validaciones']);
+/**
+ * Indica si el grupo de asignación está informado y fuera de GRUPOS_VALIDOS. Un grupo vacío ("Sin asignar" o nulo)
+ * NO se considera inválido (igual que el filtro de 2026+ en fetch-jira-data.mjs).
+ * @param {string|null|undefined} grupo Grupo de asignación (customfield_10439).
+ * @returns {boolean} true si el grupo viene informado y no es válido.
+ */
+export function esGrupoInvalido(grupo) {
+  const g = String(grupo ?? '').trim();
+  return g !== '' && g !== 'Sin asignar' && !GRUPOS_VALIDOS.includes(g);
+}
 
 /** Grupos de asignación cuyo trabajo es de cuentas/accesos o seguridad de TI (señal estructurada). */
 export const GRUPOS_EQUIPOS_ACCESOS = Object.freeze(['gestor de usuarios', 'seguridad ti']);
@@ -50,7 +79,7 @@ const SENALES_USUARIO = [
   /\bno\s+(?:puedo|puede|logro|logra|es\s+posible|me\s+permite|le\s+permite)\s+(?:abrir|ingresar|acceder|entrar|iniciar\s+sesion)\b/,
   /\bno\s+(?:le\s+|me\s+)?abre\b/,
   /\b(?:sin|no\s+(?:tiene|tengo|cuenta\s+con))\s+(?:acceso|permisos?)\b/,
-  /\b(?:debo|debe|necesito|requiero|solicito|solicitar|asignar|otorgar)\s+(?:tener\s+)?(?:acceso|permisos?)\b/,
+  /\b(?:debo|debe|necesito|requiero|solicito|solicitar|asignar|otorgar)\s+(?:tener\s+)?(?:(?:el|un|su)\s+)?(?:acceso|permisos?)\b/,
   /\b(?:contrasena|clave)\b/, /\b(?:usuario|cuenta)\s+bloquead[oa]\b/, /\bbloqueo\s+de\s+(?:cuenta|usuario)\b/,
   /\bvpn\b/, /\b(?:impresora|computador|portatil|laptop|teclado|disco\s+duro|equipo\s+de\s+computo)\b/,
   /\blicencia\b/, /\b(?:outlook|gmail|g\s*suite|buzon)\b/,
@@ -224,6 +253,51 @@ export function esAppSinTribu(inc, descripcion, categoria = '') {
   return [categoria, inc.summary, aplicacionAfectada(descripcion)].some(t => PATRON_APPS_SIN_TRIBU.test(normalizarTexto(t)));
 }
 /**
+ * Aplicación no patrimonial a la que corresponde el ticket (lista cerrada en apps-no-patrimoniales.mjs): categoría
+ * cf[10409], summary y línea "Indicar aplicación afectada". Las siglas ambiguas (CAI, IDM, BIRC, ARL, Huella, Jira…)
+ * solo cuentan con contexto de aplicación.
+ * @param {{summary?:string}} inc Incidencia clasificada.
+ * @param {string} descripcion Descripción en texto plano.
+ * @param {string} [categoria] Categoría / Ítem de Configuración (cf[10409]) con padre e hijo.
+ * @returns {import('./apps-no-patrimoniales.mjs').AppNoPatrimonial|null} La aplicación o null.
+ */
+export function aplicacionNoPatrimonial(inc, descripcion, categoria = '') {
+  return appNoPatrimonial({
+    summary: normalizarTexto(inc.summary), categoria: normalizarTexto(categoria), afectada: aplicacionAfectada(descripcion),
+  });
+}
+/** Palabra completa "Libertador" / "El Libertador" (no "ellibertador.com" ni "libertadores"). */
+const PATRON_LIBERTADOR = /(?:^|[^a-z0-9])libertador(?![a-z0-9])/;
+/**
+ * Indica si el summary, la categoría cf[10409] o la aplicación afectada nombran "Libertador" / "El Libertador".
+ * @param {{summary?:string}} inc Incidencia clasificada.
+ * @param {string} descripcion Descripción en texto plano.
+ * @param {string} [categoria] Categoría / Ítem de Configuración (cf[10409]) con padre e hijo.
+ * @returns {boolean} true si hay mención.
+ */
+export function esLibertador(inc, descripcion, categoria = '') {
+  return [categoria, inc.summary, aplicacionAfectada(descripcion)].some(t => PATRON_LIBERTADOR.test(normalizarTexto(t)));
+}
+/** Servicios transversales de infraestructura (commons/comunes): se evalúan solo en "Sin identificar". */
+const PATRONES_SERVICIO_TRANSVERSAL = [
+  /(?:^|[^a-z0-9])commons[\s_-]*prod(?![a-z0-9])/, /(?:^|[^a-z0-9])servicios?[\s_-]+(?:commons|comunes)(?![a-z0-9])/,
+  /(?:^|[^a-z0-9])tribu[\s_-]+de[\s_-]+desarrollo[\s_-]+comunes(?![a-z0-9])/,
+  /(?:^|[^a-z0-9])comunes-[a-z0-9_-]*-ms(?![a-z0-9])/, /(?:^|[^a-z0-9])inc[\s_-]*software[\s_-]+(?:comunes|commons)(?![a-z0-9])/,
+];
+/**
+ * Indica si el ticket es de un servicio transversal de infraestructura ("commons-prod-…", "servicio(s) comunes /
+ * commons", "Tribu de Desarrollo Comunes", microservicios "comunes-…-ms", "INC-SOFTWARE-Comunes"): summary, categoría
+ * cf[10409] o aplicación afectada. "Zonas comunes" (producto) NO coincide.
+ * @param {{summary?:string}} inc Incidencia clasificada.
+ * @param {string} descripcion Descripción en texto plano.
+ * @param {string} [categoria] Categoría / Ítem de Configuración (cf[10409]) con padre e hijo.
+ * @returns {boolean} true si es un servicio transversal.
+ */
+export function esServicioTransversal(inc, descripcion, categoria = '') {
+  return [categoria, inc.summary, aplicacionAfectada(descripcion)]
+    .some(t => coincideAlguna(PATRONES_SERVICIO_TRANSVERSAL, normalizarTexto(t)));
+}
+/**
  * Indica si la incidencia quedó "Sin identificar" en producto, tribu o squad.
  * @param {{producto?:string,tribu?:string,squad?:string}} inc Incidencia clasificada.
  * @returns {boolean} true si alguno de los tres es "Sin identificar".
@@ -248,7 +322,9 @@ export function anioCreacion(creada) {
  * @param {string} texto Texto normalizado.
  * @returns {boolean} true si alguna coincide.
  */
-const coincideAlguna = (patrones, texto) => patrones.some(p => p.test(texto));
+function coincideAlguna(patrones, texto) {
+  return patrones.some(p => p.test(texto));
+}
 
 /**
  * Indica si el ticket trata de equipos o accesos y NO de un error de proceso de negocio.
@@ -269,9 +345,13 @@ export function esEquiposOAccesos(inc, descripcion) {
 
 /**
  * Determina si una incidencia ya clasificada se excluye del análisis y por qué motivo.
+ * Orden: PIPOL, CIA 2, otra tribu, sin tribu, batch, apps no patrimoniales, Libertador 2026 sin squad y, solo para
+ * "Sin identificar": 2024, servicio transversal, grupo de asignación 2025, equipos/accesos y, al final, `sin-producto`
+ * (2025/2026 que siguen sin producto tras todo el intento de clasificación).
  * @param {object} inc Incidencia clasificada (summary, createdDate, producto, tribu, squad, grupoAsignacion).
- * @param {{descripcion?:string,categoria?:string}} [contexto] Descripción en texto plano y categoría/ítem cf[10409]
- *   (no viajan en el JSON publicado).
+ * @param {{descripcion?:string,categoria?:string,squadJira?:boolean}} [contexto] Descripción en texto plano, categoría/ítem
+ *   cf[10409] (no viajan en el JSON publicado) y `squadJira`: true si Jira informa un squad VÁLIDO (manda Jira: no
+ *   se aplican `apps-no-patrimoniales` ni `libertador-2026`). Si se omite se asume que no hay squad informado.
  * @returns {string|null} Motivo (ver MOTIVO) o null si se conserva.
  */
 export function motivoExclusion(inc, contexto = {}) {
@@ -281,9 +361,18 @@ export function motivoExclusion(inc, contexto = {}) {
   if (esOracleIpmStelent(inc, descripcion, contexto.categoria)) return MOTIVO.APPS_OTRA_TRIBU;
   if (esAppSinTribu(inc, descripcion, contexto.categoria)) return MOTIVO.APPS_SIN_TRIBU;
   if (esAppBatch(inc, descripcion, contexto.categoria)) return MOTIVO.APP_BATCH;
-  if (!esSinIdentificar(inc)) return null;
+  const sinIdentificar = esSinIdentificar(inc);
   const anio = anioCreacion(inc.createdDate);
+  if (!contexto.squadJira) {
+    const app = aplicacionNoPatrimonial(inc, descripcion, contexto.categoria);
+    if (app && (sinIdentificar || !APPS_SOLO_SIN_IDENTIFICAR.has(app.id))) return MOTIVO.APPS_NO_PATRIMONIALES;
+    if (anio !== null && anio >= 2026 && esLibertador(inc, descripcion, contexto.categoria)) return MOTIVO.LIBERTADOR_2026;
+  }
+  if (!sinIdentificar) return null;
   if (anio === 2024) return MOTIVO.SIN_IDENTIFICAR_2024;
+  if (esServicioTransversal(inc, descripcion, contexto.categoria)) return MOTIVO.SERVICIO_TRANSVERSAL;
+  if (anio === 2025 && esGrupoInvalido(inc.grupoAsignacion)) return MOTIVO.SIN_IDENTIFICAR_2025_GRUPO;
   if ((anio === 2025 || anio === 2026) && esEquiposOAccesos(inc, descripcion)) return MOTIVO.EQUIPOS_ACCESOS;
+  if (!contexto.squadJira && (anio === 2025 || anio === 2026) && inc.producto === SIN_IDENTIFICAR) return MOTIVO.SIN_PRODUCTO;
   return null;
 }

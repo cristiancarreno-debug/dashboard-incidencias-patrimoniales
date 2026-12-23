@@ -11,10 +11,10 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import {
   normalizarSquad, tribuDeSquad, resolverSquad,
-  determinarProductoDentroDeSquad, squadParaPymesSinHijo,
+  determinarProductoDentroDeSquad, squadParaPymesSinHijo, SIN_IDENTIFICAR,
 } from './squads.mjs';
-import { MOTIVO, motivoExclusion, adfATextoPlano } from './exclusiones.mjs';
-import { clasificarSinSquadPorTexto } from './fallback-texto.mjs';
+import { MOTIVO, GRUPOS_VALIDOS, motivoExclusion, aplicacionNoPatrimonial, esSinIdentificar, adfATextoPlano } from './exclusiones.mjs';
+import { clasificarSinSquadPorTexto, productoParaSquadSinProducto } from './fallback-texto.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -76,8 +76,12 @@ const excluidosPorSquad = new Map();
 /** Conteo de incidencias excluidas por las reglas de exclusiones.mjs (motivo → cantidad) y sus keys */
 const excluidosPorMotivo = new Map(Object.values(MOTIVO).map(m => [m, []]));
 
+/** Conteo de exclusiones por aplicación no patrimonial (id de la app → keys) */
+const excluidosPorApp = new Map();
+
 /**
- * Aplica las reglas de exclusión (PIPOL, CIA 2, Oracle IPM/Stelent, Portal Avalúos/Tienda Seguros/Cien Cuadras, SIMON TEXTO TRONADOR BATCH, Sin identificar 2024, equipos/accesos 2025-26) a una incidencia ya clasificada.
+ * Aplica las reglas de exclusión (ver `motivoExclusion` en exclusiones.mjs) a una incidencia ya clasificada.
+ * Un squad VÁLIDO informado en Jira manda: no se aplican `apps-no-patrimoniales` ni `libertador-2026`.
  * @param {object} issue Issue de Jira (aporta la descripción, que no viaja en el JSON publicado).
  * @param {object|null} inc Incidencia clasificada o null si ya se excluyó antes.
  * @returns {object|null} La incidencia o null si se excluye.
@@ -86,9 +90,16 @@ function aplicarExclusiones(issue, inc) {
   if (!inc) return null;
   const cat = issue.fields.customfield_10409;
   const categoria = [cat?.value, cat?.child?.value].filter(Boolean).join(' - ');
-  const motivo = motivoExclusion(inc, { descripcion: adfATextoPlano(issue.fields.description), categoria });
+  const descripcion = adfATextoPlano(issue.fields.description);
+  const { padre, hijo } = leerPadreHijo(issue);
+  const squadJira = resolverSquad(padre, hijo).estado === 'valido';
+  const motivo = motivoExclusion(inc, { descripcion, categoria, squadJira });
   if (!motivo) return inc;
   excluidosPorMotivo.get(motivo).push(inc.key);
+  if (motivo === MOTIVO.APPS_NO_PATRIMONIALES) {
+    const id = aplicacionNoPatrimonial(inc, descripcion, categoria).id;
+    excluidosPorApp.set(id, [...(excluidosPorApp.get(id) || []), inc.key]);
+  }
   return null;
 }
 
@@ -96,14 +107,20 @@ function aplicarExclusiones(issue, inc) {
 function registrarExclusiones() {
   const etiquetas = {
     [MOTIVO.SIN_IDENTIFICAR_2024]: 'Sin identificar 2024',
+    [MOTIVO.SIN_IDENTIFICAR_2025_GRUPO]: 'Sin identificar 2025 con grupo de asignación no válido',
     [MOTIVO.EQUIPOS_ACCESOS]: 'Sin identificar 2025-26 de equipos/accesos',
+    [MOTIVO.SIN_PRODUCTO]: 'Sin producto 2025-26 (siguen Sin identificar tras todo el intento de clasificación)',
     [MOTIVO.PIPOL]: 'PIPOL / SOFTWARE PIPOL',
     [MOTIVO.CIA2]: 'CIA 2 (salud y vida)',
     [MOTIVO.APPS_OTRA_TRIBU]: 'Oracle IPM / Stelent (otra tribu)',
     [MOTIVO.APPS_SIN_TRIBU]: 'Portal Avalúos / Tienda Seguros / Cien Cuadras (sin tribu)',
     [MOTIVO.APP_BATCH]: 'SIMON TEXTO TRONADOR BATCH',
+    [MOTIVO.APPS_NO_PATRIMONIALES]: 'Aplicaciones no patrimoniales (lista cerrada, sin squad válido en Jira)',
+    [MOTIVO.LIBERTADOR_2026]: 'Libertador 2026 sin squad en Jira',
+    [MOTIVO.SERVICIO_TRANSVERSAL]: 'Servicios transversales commons/comunes (Sin identificar)',
   };
   for (const [motivo, keys] of excluidosPorMotivo) console.log(`  Excluidas por ${etiquetas[motivo]}: ${keys.length}`);
+  for (const [id, keys] of excluidosPorApp) console.log(`    · app ${id}: ${keys.length}`);
   const equipos = excluidosPorMotivo.get(MOTIVO.EQUIPOS_ACCESOS);
   if (equipos.length > 0) console.log(`  Keys descartadas por equipos/accesos: ${equipos.join(', ')}`);
 }
@@ -150,12 +167,11 @@ function extraerTextos(fields) {
  * @returns {boolean} true si se excluye.
  */
 function excluidoPorEstadoOGrupo(fields) {
-  const GRUPOS_VALIDOS = new Set(['Tribu de Desarrollo', 'Especialistas N1', 'Analítica', 'Mesa Soporte Tecnológico Validaciones']);
   const status = (fields.status?.name || '').toLowerCase();
   if (status === 'cancelado' || status === 'cancelada') return true;
   const grupo = fields.customfield_10439?.value || null;
   const anio = fields.created ? new Date(fields.created).getFullYear() : 2024;
-  return anio >= 2026 && !!grupo && !GRUPOS_VALIDOS.has(grupo);
+  return anio >= 2026 && !!grupo && !GRUPOS_VALIDOS.includes(grupo);
 }
 
 /**
@@ -171,6 +187,8 @@ function leerPadreHijo(issue) {
 
 /**
  * Clasifica un issue con squad válido informado: tribu derivada del squad y producto por keywords dentro del squad.
+ * Si el producto no se determina por keywords, se asigna por código de producto/ramo o keywords restringidos a los
+ * productos del squad y, sin señal, el producto por defecto del squad (nunca queda "Sin identificar").
  * Si Jira solo informa el padre "Empresas" (sin hijo) y el producto es Pymes, el squad es "Agro, Transporte y Pymes".
  * @param {object} issue Issue de Jira.
  * @param {string} squadResuelto Squad canónico resuelto.
@@ -179,7 +197,8 @@ function leerPadreHijo(issue) {
  */
 function clasificarConSquad(issue, squadResuelto, hijoVacio) {
   const { summary, cuerpo, itemConfig } = extraerTextos(issue.fields);
-  const producto = determinarProductoDentroDeSquad(squadResuelto, `${summary} ${cuerpo} ${itemConfig}`);
+  let producto = determinarProductoDentroDeSquad(squadResuelto, `${summary} ${cuerpo} ${itemConfig}`);
+  if (producto === SIN_IDENTIFICAR) producto = productoParaSquadSinProducto(squadResuelto, textosPymes(issue.fields)) ?? producto;
   const squad = squadParaPymesSinHijo(squadResuelto, producto, hijoVacio);
   return construirIncidencia(issue, { producto, tribu: tribuDeSquad(squad), squad, plataforma: determinarPlataforma(summary) });
 }
@@ -200,7 +219,7 @@ function textosPymes(fields) {
 }
 /**
  * Clasifica un issue con squad VACÍO: detecta producto por keywords (fases existentes) y lo asocia
- * al squad por defecto. Sin asociación → "Sin identificar" (se muestra, no se excluye).
+ * al squad por defecto. Sin asociación → "Sin identificar" (luego `motivoExclusion` lo excluye: 2024, grupo 2025, equipos/accesos y `sin-producto`).
  * Se conserva la exclusión de Arrendamiento fuera del criterio SAI 2024-2025.
  * @param {object} issue Issue de Jira.
  * @returns {object|null} Incidencia clasificada o null si se excluye.
@@ -570,6 +589,8 @@ async function main() {
     fs.writeFileSync(outputPath, JSON.stringify(output, null, 2));
 
     registrarExclusiones();
+    const sinIdentificar = incidencias.filter(esSinIdentificar).length;
+    if (sinIdentificar > 0) console.warn(`  ⚠️ Quedan ${sinIdentificar} incidencias "Sin identificar" en el JSON (se esperaba 0).`);
     for (const [valor, n] of excluidosPorSquad) console.log(`  Excluidas por squad fuera de lista "${valor}": ${n}`);
     console.log(`\n✅ ${incidencias.length} incidencias clasificadas de ${rawIssues.length} consultadas`);
   } catch (error) {
