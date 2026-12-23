@@ -11,9 +11,10 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import {
   SIN_IDENTIFICAR, normalizarSquad, tribuDeSquad, resolverSquad,
-  derivarTribuSquadPorProducto, determinarProductoDentroDeSquad, mencionaPymes, squadParaPymesSinHijo,
+  derivarTribuSquadPorProducto, determinarProductoDentroDeSquad, squadParaPymesSinHijo,
 } from './squads.mjs';
 import { MOTIVO, motivoExclusion, adfATextoPlano } from './exclusiones.mjs';
+import { productoPorMencionPymes } from './pymes.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -183,16 +184,18 @@ function clasificarConSquad(issue, squadResuelto, hijoVacio) {
 }
 
 /**
- * Texto donde una mención de Pymes identifica el producto cuando el squad está vacío: summary, categoría/ítem
- * cf[10409] (padre e hijo) y línea "Indicar aplicación afectada" (no el cuerpo ni los comentarios, para no
- * reclasificar tickets de otros productos que solo nombran Pymes de pasada).
+ * Textos del ticket donde puede mencionarse Pymes (summary, categoría/ítem cf[10409], aplicación afectada,
+ * descripción y comentarios). La detección (ignora plantilla, correos y URLs) está en `pymes.mjs`.
  * @param {object} fields Campos del issue.
- * @returns {string} Texto a revisar.
+ * @returns {object} Textos en texto plano.
  */
-function textoPymes(fields) {
+function textosPymes(fields) {
   const cat = fields.customfield_10409;
-  const afectada = /indicar\s+aplicaci[oó]n\s+afectada\s*:([^\n]*)/i.exec(adfATextoPlano(fields.description))?.[1] ?? '';
-  return [fields.summary, cat?.value, cat?.child?.value, afectada].filter(Boolean).join(' ');
+  const comentarios = (fields.comment?.comments || []).map(c => adfATextoPlano(c.body)).join('\n');
+  return {
+    summary: fields.summary, categoria: [cat?.value, cat?.child?.value].filter(Boolean).join(' '),
+    descripcion: adfATextoPlano(fields.description), comentarios,
+  };
 }
 /**
  * Clasifica un issue con squad VACÍO: detecta producto por keywords (fases existentes) y lo asocia
@@ -219,7 +222,7 @@ function clasificarSinSquad(issue) {
       if (general === 'Arrendamiento' && fueraDeCriterio) return null;
       producto = general;
     }
-    if (!producto && mencionaPymes(textoPymes(issue.fields))) producto = 'Pymes';
+    producto = productoPorMencionPymes(producto, textosPymes(issue.fields));
   }
   if (!producto) return construirIncidencia(issue, { producto: SIN_IDENTIFICAR, tribu: SIN_IDENTIFICAR, squad: SIN_IDENTIFICAR, plataforma });
   if (producto === 'Vida') return construirIncidencia(issue, { producto, tribu: SIN_IDENTIFICAR, squad: SIN_IDENTIFICAR, plataforma });

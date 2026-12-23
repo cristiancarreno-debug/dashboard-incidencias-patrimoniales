@@ -191,7 +191,7 @@ test('CIA 2 y CIA 3 a la vez se excluyen', () => {
   assert.equal(motivoExclusion(inc({ summary: 'INC-SOFTWARE-TRONADOR' }), { categoria: 'Aplicaciones Empresariales - TRONADOR CIA 3', descripcion: 'Indicar aplicación afectada: TRONADOR CIA 2 - CIA 3' }), MOTIVO.CIA2);
 });
 test('Portal Avalúos, Tienda Seguros y Cien Cuadras se excluyen de cualquier año y clasificación', () => {
-  for (const summary of ['INC-SOFTWARE-Portal Avalúos', 'INC-SOFTWARE-Portal Avaluos', 'INC-SOFTWARE-TIENDA SEGUROS', 'Falla Tienda seguros', 'INC-SOFTWARE-Tienda Seguros Digital-MASTER', 'INC-SOFTWARE-Cien Cuadras', 'INC-SOFTWARE-100 Cuadras']) {
+  for (const summary of ['INC-SOFTWARE-Portal Avalúos', 'INC-SOFTWARE-Portal Avaluos', 'INC-SOFTWARE-PORTAL  AVALUOS', 'INC-SOFTWARE-Portal-Avalúos', 'Portal_Avaluos', 'INC-SOFTWARE-TIENDA SEGUROS', 'Falla Tienda seguros', 'INC-SOFTWARE-Tienda Seguros Digital-MASTER', 'INC-SOFTWARE-Cien Cuadras', 'INC-SOFTWARE-100 Cuadras']) {
     for (const createdDate of ['2024-03-01T10:00:00.000-0500', '2026-02-01T10:00:00.000-0500']) {
       assert.equal(motivoExclusion(inc({ summary, createdDate }), {}), MOTIVO.APPS_SIN_TRIBU, summary);
       assert.equal(motivoExclusion(inc({ ...SIN, summary, createdDate }), {}), MOTIVO.APPS_SIN_TRIBU, summary);
@@ -201,10 +201,16 @@ test('Portal Avalúos, Tienda Seguros y Cien Cuadras se excluyen de cualquier a�
   assert.equal(motivoExclusion(inc({ summary: 'X' }), { descripcion: 'Indicar aplicación afectada: Tienda Seguros\nReporte' }), MOTIVO.APPS_SIN_TRIBU);
 });
 test('Avalúos, Tienda Seguros y Cien Cuadras: sin subcadenas ni palabras comunes', () => {
-  for (const t of ['No se puede cargar el avalúo', 'Imprimir avalúo', 'Ciencuadras', 'Mi tienda de seguros Hogar', 'Tienda', 'Seguros', 'Cuadras', 'Reavaluos', 'Avaluosa', 'Cien cuadrasX']) {
+  for (const t of ['MOTOR- Avalúos', 'INC-SOFTWARE-Avalúos', 'Avaluos', 'Portal Avalúo', 'Portalavaluos', 'Portal Avaluosa', 'No se puede cargar el avalúo', 'Imprimir avalúo', 'Ciencuadras', 'Mi tienda de seguros Hogar', 'Tienda', 'Seguros', 'Cuadras', 'Reavaluos', 'Avaluosa', 'Cien cuadrasX']) {
     assert.equal(esAppSinTribu({ summary: t }, ''), false, t);
   }
   assert.equal(esAppSinTribu({ summary: 'INC-SOFTWARE-TRONADOR' }, 'Indicar aplicación afectada: SIMON\nel cliente compró en Tienda Seguros'), false);
+});
+test('"MOTOR- Avalúos" (MDSB-655784, Vivienda) y "Avalúos" suelto se conservan; Portal Avalúos se excluye', () => {
+  const vivienda = { producto: 'Hogar', tribu: 'Vivienda', squad: 'Vivienda' };
+  assert.equal(motivoExclusion(inc({ ...vivienda, summary: 'MOTOR- Avalúos' }), { categoria: 'Aplicaciones Empresariales - MOTOR- Avalúos' }), null);
+  assert.equal(motivoExclusion(inc({ ...vivienda, summary: 'Avalúos' }), { descripcion: 'Indicar aplicación afectada: Avalúos\nReporte' }), null);
+  assert.equal(motivoExclusion(inc({ ...vivienda, summary: 'Portal Avalúos' }), {}), MOTIVO.APPS_SIN_TRIBU);
 });
 test('prioridad: PIPOL y CIA 2 antes que apps de otra tribu; Oracle IPM antes que sin tribu', () => {
   assert.equal(motivoExclusion(inc({ summary: 'PIPOL Stelent' }), {}), MOTIVO.PIPOL);

@@ -14,7 +14,7 @@
  * Después de CIA 2 se evalúan dos motivos de aplicaciones que la tribu no administra, también de cualquier año y
  * clasificación y con las mismas fuentes (categoría cf[10409], summary y línea de aplicación afectada):
  * - `apps-otra-tribu`: Oracle IPM / Stelent / Stellent (la lleva otra tribu).
- * - `apps-sin-tribu`: Portal Avalúos, Tienda Seguros y Cien Cuadras (aplicaciones sin tribu).
+ * - `apps-sin-tribu`: la frase "Portal Avalúos" (no "Avalúos" suelto), Tienda Seguros y Cien Cuadras (aplicaciones sin tribu).
  * Coincidencia por palabra completa, sin tildes ni mayúsculas (no subcadenas).
  */
 import { SIN_IDENTIFICAR } from './squads.mjs';
@@ -169,16 +169,19 @@ export function esCia2(inc, descripcion, categoria = '') {
  * @param {string} descripcion Descripción en texto plano.
  * @returns {string} Valor de la línea o cadena vacía.
  */
-function aplicacionAfectada(descripcion) {
+export function aplicacionAfectada(descripcion) {
   return /indicar\s+aplicacion\s+afectada\s*:([^\n]*)/.exec(normalizarTexto(descripcion))?.[1] ?? '';
 }
 /** Oracle IPM / Stelent / Stellent en summary o aplicación afectada ("IPM" suelto solo cuenta junto a Oracle). */
 const PATRON_ORACLE_IPM = /(?:^|[^a-z0-9])(?:oracle[\s_-]*ipm|stell?ent)(?![a-z0-9])/;
 /** En la categoría cf[10409] el valor "IPM" solo ya identifica la aplicación. */
 const PATRON_IPM_CATEGORIA = /(?:^|[^a-z0-9])ipm(?![a-z0-9])/;
-/** Aplicaciones sin tribu: Portal Avalúos (plural "Avalúos"), Tienda Seguros y Cien/100 Cuadras. */
+/**
+ * Aplicaciones sin tribu: la frase "Portal Avalúos" (palabras completas, con espacios, guiones o guiones bajos entre
+ * ellas), Tienda Seguros y Cien/100 Cuadras. "Avalúos" suelto NO cuenta (p. ej. "MOTOR- Avalúos" es de Vivienda).
+ */
 const PATRON_APPS_SIN_TRIBU = new RegExp(
-  '(?:^|[^a-z0-9])(?:avaluos|tienda[\\s_-]+seguros|(?:cien|100)[\\s_-]+cuadras)(?![a-z0-9])'
+  '(?:^|[^a-z0-9])(?:portal[\\s_-]+avaluos|tienda[\\s_-]+seguros|(?:cien|100)[\\s_-]+cuadras)(?![a-z0-9])'
 );
 /**
  * Indica si el ticket es de Oracle IPM / Stelent / Stellent (aplicación que administra otra tribu): categoría
@@ -195,7 +198,7 @@ export function esOracleIpmStelent(inc, descripcion, categoria = '') {
 }
 /**
  * Indica si el ticket es de Portal Avalúos, Tienda Seguros o Cien Cuadras (aplicaciones sin tribu): categoría
- * cf[10409], summary o línea "Indicar aplicación afectada: …". El singular "avalúo" (palabra común) no cuenta.
+ * cf[10409], summary o línea "Indicar aplicación afectada: …". "Avalúos" suelto o el singular "avalúo" no cuentan.
  * @param {{summary?:string}} inc Incidencia clasificada.
  * @param {string} descripcion Descripción en texto plano.
  * @param {string} [categoria] Categoría / Ítem de Configuración (cf[10409]) con padre e hijo.
