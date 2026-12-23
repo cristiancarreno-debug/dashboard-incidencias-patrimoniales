@@ -1,52 +1,57 @@
 import type { Producto, Tribu, Squad } from '../types';
 
-export const PRODUCTO_TRIBU_MAP: Record<Exclude<Producto, 'Sin clasificar'>, Tribu> = {
-  'Autos': 'Tribu de Movilidad',
-  'SOAT': 'Tribu de Movilidad',
-  'Hogar': 'Tribu de Vivienda',
-  'Cuotas al día': 'Tribu de Vivienda',
-  'Obra al día': 'Tribu de Vivienda',
-  'Zonas comunes': 'Tribu de Vivienda',
-  'Decenal': 'Tribu de Vivienda',
-  'Maquinaria': 'Tribu de Vivienda',
-  'Agro': 'Tribu de Empresas',
-  'Pymes': 'Tribu de Empresas',
-  'Cumplimiento': 'Tribu de Empresas',
-  'Transporte': 'Tribu de Empresas',
-  'Arrendamiento': 'Tribu de Vivienda',
+/** Valor para lo que no se puede asociar a un squad/tribu/producto definido. */
+export const SIN_IDENTIFICAR = 'Sin identificar';
+
+/** Squad (canónico, igual que scripts/squads.mjs) → tribu. La tribu siempre se deriva del squad. */
+export const SQUAD_TRIBU_MAP: Record<Exclude<Squad, 'Sin identificar'>, Exclude<Tribu, 'Sin identificar'>> = {
+  'Decenal y Maquinaria': 'Vivienda',
+  'Hogar': 'Vivienda',
+  'Copropiedades': 'Vivienda',
+  'Masivos Digitales': 'Vivienda',
+  'Vivienda': 'Vivienda',
+  'Obra al día, Cuotas al día': 'Vivienda',
+  'Movilidad': 'Movilidad',
+  'Flex': 'Movilidad',
+  'Empresas': 'Empresas',
+  'Cumplimiento': 'Empresas',
+  'Agro y Transporte': 'Empresas',
+  'Agro, Transporte y Pymes': 'Empresas',
+  'Pymes': 'Empresas',
+  'Arrendamiento - SAI': 'Arrendamiento',
 };
 
-export const PRODUCTO_SQUAD_MAP: Record<Exclude<Producto, 'Sin clasificar'>, Squad> = {
-  'Autos': 'Squad Movilidad',
-  'SOAT': 'Squad Movilidad',
-  'Hogar': 'Squad Hogar',
-  'Obra al día': 'Squad Copropiedades',
-  'Cuotas al día': 'Squad Copropiedades',
-  'Zonas comunes': 'Squad Copropiedades',
-  'Decenal': 'Squad Decenal y Maquinaria',
-  'Maquinaria': 'Squad Decenal y Maquinaria',
-  'Pymes': 'Squad Pymes',
-  'Cumplimiento': 'Squad Cumplimiento',
-  'Agro': 'Squad Agro y transporte',
-  'Transporte': 'Squad Agro y transporte',
-  'Arrendamiento': 'Squad Arrendamiento',
+/** Producto → squad por defecto (cuando Jira no informa squad). */
+export const PRODUCTO_SQUAD_MAP: Record<Exclude<Producto, 'Sin identificar'>, Exclude<Squad, 'Sin identificar'>> = {
+  'Autos': 'Movilidad',
+  'SOAT': 'Movilidad',
+  'Hogar': 'Hogar',
+  'Obra al día': 'Copropiedades',
+  'Cuotas al día': 'Copropiedades',
+  'Zonas comunes': 'Copropiedades',
+  'Decenal': 'Decenal y Maquinaria',
+  'Maquinaria': 'Decenal y Maquinaria',
+  'Pymes': 'Pymes',
+  'Cumplimiento': 'Cumplimiento',
+  'Agro': 'Agro y Transporte',
+  'Transporte': 'Agro y Transporte',
+  'All Risk': 'Empresas',
+  'Equipo Electrónico': 'Empresas',
+  'Arrendamiento': 'Arrendamiento - SAI',
 };
 
-export const PRODUCTOS: Exclude<Producto, 'Sin clasificar'>[] = [
-  'Autos', 'SOAT', 'Hogar', 'Cumplimiento', 'Obra al día',
-  'Cuotas al día', 'Zonas comunes', 'Pymes', 'Decenal',
-  'Agro', 'Arrendamiento', 'Transporte', 'Maquinaria',
+/** Producto → tribu, derivada del squad por defecto del producto. */
+export const PRODUCTO_TRIBU_MAP = Object.fromEntries(
+  Object.entries(PRODUCTO_SQUAD_MAP).map(([producto, squad]) => [producto, SQUAD_TRIBU_MAP[squad]]),
+) as Record<Exclude<Producto, 'Sin identificar'>, Exclude<Tribu, 'Sin identificar'>>;
+
+export const PRODUCTOS = Object.keys(PRODUCTO_SQUAD_MAP) as Exclude<Producto, 'Sin identificar'>[];
+
+export const TRIBUS: Exclude<Tribu, 'Sin identificar'>[] = [
+  'Movilidad', 'Vivienda', 'Empresas', 'Arrendamiento',
 ];
 
-export const TRIBUS: Exclude<Tribu, 'Sin clasificar'>[] = [
-  'Tribu de Movilidad', 'Tribu de Vivienda', 'Tribu de Empresas',
-];
-
-export const SQUADS: Exclude<Squad, 'Sin clasificar'>[] = [
-  'Squad Movilidad', 'Squad Hogar', 'Squad Copropiedades',
-  'Squad Decenal y Maquinaria', 'Squad Pymes',
-  'Squad Cumplimiento', 'Squad Agro y transporte', 'Squad Arrendamiento',
-];
+export const SQUADS = Object.keys(SQUAD_TRIBU_MAP) as Exclude<Squad, 'Sin identificar'>[];
 
 export const PLATAFORMAS = [
   'Simon Cotizadores', 'Simon WEB', 'Tronador', 'SAI',

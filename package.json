@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "lint": "eslint .",
-    "fetch-data": "node scripts/fetch-jira-data.mjs"
+    "fetch-data": "node scripts/fetch-jira-data.mjs",
+    "test": "node --test scripts/squads.test.mjs"
   },
   "dependencies": {
     "@radix-ui/react-select": "2.1.6",

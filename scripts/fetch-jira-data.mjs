@@ -1,12 +1,18 @@
 /**
  * Script de extracción de datos de Jira para el Dashboard de Incidencias Patrimoniales.
- * Lógica: Tribu/Squad de Jira como fuente de verdad. Keywords solo para determinar producto específico.
+ * Lógica: el Squad es el valor HIJO de customfield_27826 (la tribu se deriva del squad). Squads fuera de la lista se excluyen.
+ * Keywords solo para el producto dentro del squad o, si el squad está vacío, para el fallback producto → squad.
+ * La lógica pura vive en squads.mjs (con pruebas en squads.test.mjs).
  */
 
 import https from 'https';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import {
+  SIN_IDENTIFICAR, normalizarSquad, tribuDeSquad, resolverSquad,
+  derivarTribuSquadPorProducto, determinarProductoDentroDeSquad,
+} from './squads.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -20,52 +26,6 @@ if (!JIRA_EMAIL || !JIRA_API_TOKEN) {
 }
 
 const AUTH_HEADER = `Basic ${Buffer.from(`${JIRA_EMAIL}:${JIRA_API_TOKEN}`).toString('base64')}`;
-
-/** Tribus válidas en el campo Tribu/Squad de Jira */
-const TRIBUS_JIRA_VALIDAS = new Set([
-  'Movilidad', 'Vivienda', 'Empresas', 'Arrendamiento',
-  'Copropiedades', 'Hogar', 'Pymes', 'Cumplimiento',
-  'Agro y Transporte', 'Decenal y Maquinaria',
-]);
-
-/** Mapeo tribu Jira → tribu dashboard */
-const TRIBU_MAP = {
-  'Movilidad': 'Movilidad', 'Vivienda': 'Vivienda', 'Empresas': 'Empresas',
-  'Arrendamiento': 'Arrendamiento', 'Copropiedades': 'Vivienda', 'Hogar': 'Vivienda',
-  'Pymes': 'Empresas', 'Cumplimiento': 'Empresas', 'Agro y Transporte': 'Empresas',
-  'Decenal y Maquinaria': 'Vivienda',
-};
-
-/** Producto por defecto según tribu/squad de Jira */
-const PRODUCTO_DEFAULT = {
-  'Movilidad': 'Autos', 'Vivienda': 'Hogar', 'Empresas': 'Cumplimiento',
-  'Arrendamiento': 'Arrendamiento', 'Copropiedades': 'Cuotas al día',
-  'Hogar': 'Hogar', 'Pymes': 'Pymes', 'Cumplimiento': 'Cumplimiento',
-  'Agro y Transporte': 'Agro', 'Decenal y Maquinaria': 'Decenal',
-};
-
-/** Deriva tribu y squad del producto */
-function derivarTribuSquad(producto) {
-  const map = {
-    'Autos': { tribu: 'Movilidad', squad: 'Movilidad' },
-    'SOAT': { tribu: 'Movilidad', squad: 'Movilidad' },
-    'Hogar': { tribu: 'Vivienda', squad: 'Hogar' },
-    'Cuotas al día': { tribu: 'Vivienda', squad: 'Copropiedades' },
-    'Obra al día': { tribu: 'Vivienda', squad: 'Copropiedades' },
-    'Zonas comunes': { tribu: 'Vivienda', squad: 'Copropiedades' },
-    'Decenal': { tribu: 'Vivienda', squad: 'Decenal y Maquinaria' },
-    'Maquinaria': { tribu: 'Vivienda', squad: 'Decenal y Maquinaria' },
-    'Pymes': { tribu: 'Empresas', squad: 'Pymes' },
-    'Cumplimiento': { tribu: 'Empresas', squad: 'Cumplimiento' },
-    'Equipo Electrónico': { tribu: 'Empresas', squad: 'Empresas' },
-    'All Risk': { tribu: 'Empresas', squad: 'Empresas' },
-    'Sin identificar': { tribu: 'Sin identificar', squad: 'Sin identificar' },
-    'Agro': { tribu: 'Empresas', squad: 'Agro y Transporte' },
-    'Transporte': { tribu: 'Empresas', squad: 'Agro y Transporte' },
-    'Arrendamiento': { tribu: 'Arrendamiento', squad: 'Arrendamiento' },
-  };
-  return map[producto] || { tribu: 'Movilidad', squad: 'Movilidad' };
-}
 
 /** Determina plataforma */
 function determinarPlataforma(summary) {
@@ -108,205 +68,133 @@ function extractTextFromADF(adf) {
   return text;
 }
 
+/** Conteo de incidencias excluidas por tener un squad fuera de la lista (valor → cantidad) */
+const excluidosPorSquad = new Map();
+
 /**
- * CLASIFICACIÓN:
- * 1. Si Tribu/Squad de Jira es válida → SIEMPRE usar esa tribu. Keywords SOLO para producto DENTRO de la tribu.
- * 2. Si Tribu/Squad vacía → fallback por keywords en summary + descripción + comentarios
- * 3. Si Tribu/Squad no válida (COREX, etc.) → excluir
- * 4. Si no se puede clasificar → excluir
+ * Construye el registro clasificado final.
+ * @param {object} issue Issue de Jira.
+ * @param {{producto:string,tribu:string,squad:string,plataforma:string}} datos Resultado de clasificación.
+ * @returns {object} Incidencia clasificada (sin edad/rango, se calculan en main).
  */
-function clasificar(issue) {
-  const fields = issue.fields;
-  const tribuJira = fields.customfield_27826?.value || null;
-  const squadJira = fields.customfield_27826?.child?.value || null;
+function construirIncidencia(issue, datos) {
+  const f = issue.fields;
+  return {
+    key: issue.key, summary: f.summary || '', status: f.status?.name || '',
+    assignee: f.assignee?.displayName || null,
+    createdDate: f.created, resolvedDate: f.resolutiondate || null,
+    producto: datos.producto, tribu: datos.tribu, squad: datos.squad, plataforma: datos.plataforma,
+    grupoAsignacion: f.customfield_10439?.value || 'Sin asignar',
+    jiraUrl: `${JIRA_BASE_URL}/browse/${issue.key}`,
+  };
+}
+
+/**
+ * Extrae los textos relevantes del issue (summary, descripción, comentarios, ítem cf[10409]).
+ * @param {object} fields Campos del issue.
+ * @returns {{summary:string, cuerpo:string, itemConfig:string}} Textos extraídos.
+ */
+function extraerTextos(fields) {
   const summary = fields.summary || '';
   let description = '';
   if (typeof fields.description === 'string') description = fields.description;
   else if (fields.description && typeof fields.description === 'object') description = extractTextFromADF(fields.description);
-
-  // Extraer texto de comentarios
   let commentText = '';
-  if (fields.comment && fields.comment.comments && Array.isArray(fields.comment.comments)) {
-    for (const c of fields.comment.comments) {
-      if (c.body) commentText += ' ' + extractTextFromADF(c.body);
-    }
+  for (const c of fields.comment?.comments || []) {
+    if (c.body) commentText += ' ' + extractTextFromADF(c.body);
   }
-
-  // Estado cancelado → excluir
-  const status = fields.status?.name || '';
-  if (status.toLowerCase() === 'cancelado' || status.toLowerCase() === 'cancelada') return null;
-
-  // Filtrar por Grupo Asignación: solo para 2026, incluir valores válidos
-  const GRUPOS_VALIDOS = new Set(['Tribu de Desarrollo', 'Especialistas N1', 'Analítica', 'Mesa Soporte Tecnológico Validaciones']);
-  const grupoAsignacion = fields.customfield_10439?.value || null;
-  const anioCreacion = fields.created ? new Date(fields.created).getFullYear() : 2024;
-  if (anioCreacion >= 2026 && grupoAsignacion && !GRUPOS_VALIDOS.has(grupoAsignacion)) return null;
-
-  // Si Tribu/Squad de Jira está llena pero NO es válida → excluir
-  if (tribuJira && !TRIBUS_JIRA_VALIDAS.has(tribuJira)) return null;
-
-  // CASO 1: Tribu/Squad de Jira es válida → usar SOLO la tribu de Jira
-  if (tribuJira && TRIBUS_JIRA_VALIDAS.has(tribuJira)) {
-    const tribu = TRIBU_MAP[tribuJira] || tribuJira;
-
-    // PRIORIDAD: Si fue pre-etiquetado por query de squad hijo, usar ese producto
-    let producto;
-    if (preTaggedProducts.has(issue.key)) {
-      producto = preTaggedProducts.get(issue.key);
-      // Refinar dentro del producto pre-etiquetado (ej: Cuotas al día → Obra al día)
-      const itemConfig = fields.customfield_10409?.child?.value || fields.customfield_10409?.value || '';
-      const texto = `${summary} ${description} ${commentText} ${itemConfig}`.toLowerCase();
-      if (producto === 'Cuotas al día') {
-        if (texto.includes('obra al día') || texto.includes('obra al dia')) producto = 'Obra al día';
-        else if (texto.includes('zonas comunes')) producto = 'Zonas comunes';
-      } else if (producto === 'Agro') {
-        if (texto.includes('transporte') || texto.includes('prod 40')) producto = 'Transporte';
-      } else if (producto === 'Decenal') {
-        if (texto.includes('maquinaria') || texto.includes('prod 152') || texto.includes('producto:152') || texto.includes('producto 152')) producto = 'Maquinaria';
-      } else if (producto === 'Autos') {
-        if (texto.includes('soat')) producto = 'SOAT';
-      }
-    } else {
-      // Fallback: determinar producto por keywords dentro de la tribu
-      const itemConfig = fields.customfield_10409?.child?.value || fields.customfield_10409?.value || '';
-      producto = determinarProductoDentroDeTribu(tribu, tribuJira, squadJira, summary, `${description} ${commentText}`, itemConfig);
-    }
-
-    const tribuSquad = producto === 'Sin identificar'
-      ? { tribu, squad: squadJira || tribuJira }
-      : derivarTribuSquad(producto);
-    const plataforma = determinarPlataforma(summary);
-
-    return {
-      key: issue.key, summary, status,
-      assignee: fields.assignee?.displayName || null,
-      createdDate: fields.created, resolvedDate: fields.resolutiondate || null,
-      producto, tribu: tribuSquad.tribu, squad: tribuSquad.squad, plataforma,
-      grupoAsignacion: fields.customfield_10439?.value || 'Sin asignar',
-      jiraUrl: `${JIRA_BASE_URL}/browse/${issue.key}`,
-    };
-  }
-
-  // CASO 2a: Tribu/Squad vacía y cumple el criterio de Arrendamiento (2024-2025)
-  if (anioCreacion <= ARRENDAMIENTO_CRITERIO_HASTA_ANIO && arrendamientoKeys.has(issue.key)) {
-    const tribuSquad = derivarTribuSquad('Arrendamiento');
-    return {
-      key: issue.key, summary, status,
-      assignee: fields.assignee?.displayName || null,
-      createdDate: fields.created, resolvedDate: fields.resolutiondate || null,
-      producto: 'Arrendamiento', tribu: tribuSquad.tribu, squad: tribuSquad.squad, plataforma: 'SAI',
-      grupoAsignacion: fields.customfield_10439?.value || 'Sin asignar',
-      jiraUrl: `${JIRA_BASE_URL}/browse/${issue.key}`,
-    };
-  }
-  // CASO 2: Tribu/Squad vacía → fallback por keywords en TODOS los campos
-  const textoCompleto = `${summary} ${description} ${commentText}`.toLowerCase();
-
-  // Para 2024 y 2025: usar keywords de confianza media (más amplio)
-  if (anioCreacion <= 2025) {
-    const producto = identificarProductoConfianzaMedia(textoCompleto);
-    if (producto && !(producto === 'Arrendamiento' && !arrendamientoKeys.has(issue.key))) {
-      const tribuSquad = derivarTribuSquad(producto);
-      const plataforma = determinarPlataforma(summary);
-      return {
-        key: issue.key, summary, status,
-        assignee: fields.assignee?.displayName || null,
-        createdDate: fields.created, resolvedDate: fields.resolutiondate || null,
-        producto, tribu: tribuSquad.tribu, squad: tribuSquad.squad, plataforma,
-        grupoAsignacion: fields.customfield_10439?.value || 'Sin asignar',
-        jiraUrl: `${JIRA_BASE_URL}/browse/${issue.key}`,
-      };
-    }
-  }
-
-  // Para 2025+: usar keywords de alta confianza (más estricto)
-  const producto = identificarProductoGeneral(textoCompleto);
-  const esArrendamientoFueraDeCriterio = producto === 'Arrendamiento' && anioCreacion <= ARRENDAMIENTO_CRITERIO_HASTA_ANIO && !arrendamientoKeys.has(issue.key);
-  if (producto && !esArrendamientoFueraDeCriterio) {
-    const tribuSquad = derivarTribuSquad(producto);
-    const plataforma = determinarPlataforma(summary);
-    return {
-      key: issue.key, summary, status,
-      assignee: fields.assignee?.displayName || null,
-      createdDate: fields.created, resolvedDate: fields.resolutiondate || null,
-      producto, tribu: tribuSquad.tribu, squad: tribuSquad.squad, plataforma,
-      jiraUrl: `${JIRA_BASE_URL}/browse/${issue.key}`,
-    };
-  }
-
-  // CASO 3: No se puede clasificar → excluir
-  return null;
+  const itemConfig = fields.customfield_10409?.child?.value || fields.customfield_10409?.value || '';
+  return { summary, cuerpo: `${description} ${commentText}`, itemConfig };
 }
 
 /**
- * Determina el producto DENTRO de una tribu específica.
- * Solo busca keywords relevantes para esa tribu.
+ * Indica si el issue debe descartarse por estado o Grupo Asignación (solo 2026+).
+ * @param {object} fields Campos del issue.
+ * @returns {boolean} true si se excluye.
  */
-function determinarProductoDentroDeTribu(tribu, tribuJira, squadJira, summary, description, itemConfig) {
-  const texto = `${summary} ${description} ${itemConfig}`.toLowerCase();
+function excluidoPorEstadoOGrupo(fields) {
+  const GRUPOS_VALIDOS = new Set(['Tribu de Desarrollo', 'Especialistas N1', 'Analítica', 'Mesa Soporte Tecnológico Validaciones']);
+  const status = (fields.status?.name || '').toLowerCase();
+  if (status === 'cancelado' || status === 'cancelada') return true;
+  const grupo = fields.customfield_10439?.value || null;
+  const anio = fields.created ? new Date(fields.created).getFullYear() : 2024;
+  return anio >= 2026 && !!grupo && !GRUPOS_VALIDOS.has(grupo);
+}
 
-  // Detectar producto Vida en cualquier tribu (será excluido después)
-  if (texto.includes('protección de crédito') || texto.includes('proteccion de credito') || texto.includes('protección de credito') || texto.includes('proteccion de crédito') || texto.includes('vida deudor') || texto.includes('vida deudores')) return 'Vida';
+/**
+ * Lee el squad informado en Jira: valor hijo de la respuesta o, si no viene, el squad
+ * con el que la consulta por cascadeOption pre-etiquetó el issue.
+ * @param {object} issue Issue de Jira.
+ * @returns {{padre:string|null, hijo:string|null}} Valores padre/hijo de customfield_27826.
+ */
+function leerPadreHijo(issue) {
+  const campo = issue.fields.customfield_27826;
+  return { padre: campo?.value || null, hijo: campo?.child?.value || preTaggedSquads.get(issue.key) || null };
+}
 
-  // Primero usar squad de Jira si está disponible
-  if (squadJira) {
-    const sq = squadJira.toLowerCase();
-    if (sq.includes('movilidad')) {
-      if (texto.includes('soat')) return 'SOAT';
-      return 'Autos';
-    }
-    if (sq.includes('hogar')) return 'Hogar';
-    if (sq.includes('copropiedades')) {
-      if (texto.includes('obra al día') || texto.includes('obra al dia')) return 'Obra al día';
-      if (texto.includes('zonas comunes')) return 'Zonas comunes';
-      if (texto.includes('cuotas al día') || texto.includes('cuotas al dia') || texto.includes('construplan') || texto.includes('constructor')) return 'Cuotas al día';
-      return 'Sin identificar';
-    }
-    if (sq.includes('pymes')) return 'Pymes';
-    if (sq.includes('cumplimiento')) return 'Cumplimiento';
-    if (sq.includes('agro')) {
-      if (texto.includes('transporte') || texto.includes('prod 40')) return 'Transporte';
-      if (texto.includes('agro') || texto.includes('agrícola') || texto.includes('agricola') || texto.includes('planificador')) return 'Agro';
-      return 'Sin identificar';
-    }
-    if (sq.includes('decenal') || sq.includes('maquinaria')) {
-      if (texto.includes('maquinaria') || texto.includes('prod 152') || texto.includes('producto:152') || texto.includes('producto 152') || texto.includes('multiriesgo')) return 'Maquinaria';
-      if (texto.includes('decenal') || texto.includes('anticipo') || texto.includes('seccion ii') || texto.includes('sección ii') || texto.includes('todo riesgo construc')) return 'Decenal';
-      return 'Sin identificar';
-    }
-    if (sq.includes('arrendamiento')) return 'Arrendamiento';
-  }
+/**
+ * Clasifica un issue con squad válido informado: tribu derivada del squad y producto por keywords dentro del squad.
+ * @param {object} issue Issue de Jira.
+ * @param {string} squad Squad canónico.
+ * @returns {object} Incidencia clasificada.
+ */
+function clasificarConSquad(issue, squad) {
+  const { summary, cuerpo, itemConfig } = extraerTextos(issue.fields);
+  const producto = determinarProductoDentroDeSquad(squad, `${summary} ${cuerpo} ${itemConfig}`);
+  return construirIncidencia(issue, { producto, tribu: tribuDeSquad(squad), squad, plataforma: determinarPlataforma(summary) });
+}
 
-  // Si no hay squad, usar keywords DENTRO del contexto de la tribu
-  if (tribu === 'Movilidad') {
-    if (texto.includes('soat')) return 'SOAT';
-    return 'Autos'; // Default para Movilidad
+/**
+ * Clasifica un issue con squad VACÍO: detecta producto por keywords (fases existentes) y lo asocia
+ * al squad por defecto. Sin asociación → "Sin identificar" (se muestra, no se excluye).
+ * Se conserva la exclusión de Arrendamiento fuera del criterio SAI 2024-2025.
+ * @param {object} issue Issue de Jira.
+ * @returns {object|null} Incidencia clasificada o null si se excluye.
+ */
+function clasificarSinSquad(issue) {
+  const { summary, cuerpo } = extraerTextos(issue.fields);
+  const anio = issue.fields.created ? new Date(issue.fields.created).getFullYear() : 2024;
+  const texto = `${summary} ${cuerpo}`.toLowerCase();
+  const fueraDeCriterio = anio <= ARRENDAMIENTO_CRITERIO_HASTA_ANIO && !arrendamientoKeys.has(issue.key);
+  let producto = null;
+  let plataforma = determinarPlataforma(summary);
+  if (anio <= ARRENDAMIENTO_CRITERIO_HASTA_ANIO && arrendamientoKeys.has(issue.key)) {
+    producto = 'Arrendamiento';
+    plataforma = 'SAI';
+  } else {
+    const media = anio <= 2025 ? identificarProductoConfianzaMedia(texto) : null;
+    producto = media && !(media === 'Arrendamiento' && fueraDeCriterio) ? media : null;
+    if (!producto) {
+      const general = identificarProductoGeneral(texto);
+      if (general === 'Arrendamiento' && fueraDeCriterio) return null;
+      producto = general;
+    }
   }
-  if (tribu === 'Arrendamiento') return 'Arrendamiento';
-  if (tribu === 'Vivienda') {
-    if (texto.includes('hogar')) return 'Hogar';
-    if (texto.includes('obra al día') || texto.includes('obra al dia')) return 'Obra al día';
-    if (texto.includes('zonas comunes')) return 'Zonas comunes';
-    if (texto.includes('cuotas al día') || texto.includes('cuotas al dia') || texto.includes('construplan') || texto.includes('constructor')) return 'Cuotas al día';
-    if (texto.includes('decenal') || texto.includes('anticipo') || texto.includes('seccion ii') || texto.includes('sección ii') || texto.includes('todo riesgo construc')) return 'Decenal';
-    if (texto.includes('maquinaria') || texto.includes('prod 152') || texto.includes('producto:152') || texto.includes('multiriesgo')) return 'Maquinaria';
-    return 'Sin identificar'; // No se puede determinar producto exacto
-  }
-  if (tribu === 'Empresas') {
-    // Excluir producto Vida (no es de patrimoniales)
-    if (texto.includes('protección de crédito') || texto.includes('proteccion de credito') || texto.includes('protección de credito') || texto.includes('proteccion de crédito') || texto.includes('vida deudor') || texto.includes('vida deudores')) return 'Vida';
-    if (texto.includes('equipo electr') || texto.includes('equipo electrónico') || texto.includes('prod 200') || texto.includes('producto 200')) return 'Equipo Electrónico';
-    if (texto.includes('all risk') || texto.includes('allrisk') || texto.includes('prod 76') || texto.includes('producto 76')) return 'All Risk';
-    if (texto.includes('cumplimiento')) return 'Cumplimiento';
-    if (texto.includes('pymes') || texto.includes('pyme')) return 'Pymes';
-    if (texto.includes('agro') || texto.includes('agrícola') || texto.includes('agricola') || texto.includes('planificador')) return 'Agro';
-    if (texto.includes('transporte') || texto.includes('prod 40')) return 'Transporte';
-    if (texto.includes('decenal') || texto.includes('anticipo') || texto.includes('seccion ii') || texto.includes('sección ii') || texto.includes('todo riesgo construc')) return 'Decenal';
-    if (texto.includes('maquinaria') || texto.includes('prod 152') || texto.includes('producto:152') || texto.includes('multiriesgo')) return 'Maquinaria';
-    return 'Sin identificar'; // No se puede determinar producto exacto
-  }
+  if (!producto) return construirIncidencia(issue, { producto: SIN_IDENTIFICAR, tribu: SIN_IDENTIFICAR, squad: SIN_IDENTIFICAR, plataforma });
+  if (producto === 'Vida') return construirIncidencia(issue, { producto, tribu: SIN_IDENTIFICAR, squad: SIN_IDENTIFICAR, plataforma });
+  const { tribu, squad } = derivarTribuSquadPorProducto(producto, texto);
+  return construirIncidencia(issue, { producto: squad === SIN_IDENTIFICAR ? SIN_IDENTIFICAR : producto, tribu, squad, plataforma });
+}
 
-  return PRODUCTO_DEFAULT[tribuJira] || 'Sin identificar';
+/**
+ * CLASIFICACIÓN:
+ * 1. Estado cancelado o Grupo Asignación 2026 no válido → excluir.
+ * 2. Squad (hijo de cf[27826]) con valor fuera de la lista → excluir (no se reclasifica por keywords).
+ * 3. Squad válido → tribu derivada del squad; keywords solo para el producto dentro del squad.
+ * 4. Squad vacío → fallback por producto/keywords → squad por defecto, o "Sin identificar".
+ * @param {object} issue Issue de Jira.
+ * @returns {object|null} Incidencia clasificada o null si se excluye.
+ */
+function clasificar(issue) {
+  if (excluidoPorEstadoOGrupo(issue.fields)) return null;
+  const { padre, hijo } = leerPadreHijo(issue);
+  const squad = resolverSquad(padre, hijo);
+  if (squad.estado === 'excluido') {
+    excluidosPorSquad.set(squad.valor, (excluidosPorSquad.get(squad.valor) || 0) + 1);
+    return null;
+  }
+  if (squad.estado === 'valido') return clasificarConSquad(issue, squad.squad);
+  return clasificarSinSquad(issue);
 }
 
 /**
@@ -402,29 +290,120 @@ async function fetchWithJQL(jql) {
   return allIssues;
 }
 
+const SQUAD_FIELD_ID = 'customfield_27826';
+
 /**
- * Queries por squad hijo específico.
- * La API de Jira NO devuelve el child value del campo cascading en la respuesta,
- * pero SÍ permite filtrar por cascadeOption("padre", "hijo") en JQL.
- * Hacemos queries separadas por cada squad hijo y pre-etiquetamos el producto correcto.
+ * Opciones hijo candidatas si Jira no permite descubrir las opciones del campo (permisos).
+ * Incluye las variantes de escritura conocidas; solo se consultan las que normalizan a un squad válido.
  */
-const SQUAD_QUERIES = [
-  // Empresas → hijos
-  { parent: 'Empresas', child: 'Cumplimiento', producto: 'Cumplimiento' },
-  { parent: 'Empresas', child: 'Pymes', producto: 'Pymes' },
-  { parent: 'Empresas', child: 'Agro y Transporte', producto: 'Agro' },
-  // Vivienda → hijos
-  { parent: 'Vivienda', child: 'Copropiedades', producto: 'Cuotas al día' },
-  { parent: 'Vivienda', child: 'Hogar', producto: 'Hogar' },
-  { parent: 'Vivienda', child: 'Decenal y Maquinaria', producto: 'Decenal' },
-  // Movilidad → hijos
-  { parent: 'Movilidad', child: 'Movilidad', producto: 'Autos' },
-  // Arrendamiento → hijos
-  { parent: 'Arrendamiento', child: 'Arrendamiento', producto: 'Arrendamiento' },
+const OPCIONES_HIJO_ESTATICAS = [
+  ['Vivienda', 'Decenal y Maquinaria'], ['Vivienda', 'Decenal, Maquinaria'], ['Vivienda', 'Decenal y maquinaria'],
+  ['Vivienda', 'Hogar'], ['Vivienda', 'Copropiedades'], ['Vivienda', 'Masivos Digitales'], ['Vivienda', 'Vivienda'],
+  ['Vivienda', 'Obra al día, Cuotas al día'],
+  ['Empresas', 'Decenal y Maquinaria'], ['Empresas', 'Decenal, Maquinaria'], ['Empresas', 'Masivos Digitales'],
+  ['Movilidad', 'Movilidad'], ['Movilidad', 'Flex'],
+  ['Empresas', 'Empresas'], ['Empresas', 'Cumplimiento'], ['Empresas', 'Agro y Transporte'],
+  ['Empresas', 'Agro, Transporte y Pymes'], ['Empresas', 'Pymes, Agro y Transporte'], ['Empresas', 'Pymes'],
+  ['Arrendamiento', 'Arrendamiento - SAI'], ['Arrendamiento', 'Arrendamiento – SAI'],
 ];
 
-/** Map de issue key → producto pre-etiquetado por query de squad hijo */
-const preTaggedProducts = new Map();
+/** Map de issue key → squad canónico pre-etiquetado por la consulta cascadeOption(padre, hijo) */
+const preTaggedSquads = new Map();
+
+/**
+ * Descubre pares [padre, hijo] vía la API de contextos/opciones del campo (requiere permiso de administración).
+ * @returns {Promise<Array<[string,string]>>} Pares padre/hijo (vacío si no hay permiso o no hay hijos).
+ */
+async function descubrirViaContextos() {
+  const ctxs = await jiraRequest(`/rest/api/3/field/${SQUAD_FIELD_ID}/context`);
+  const pares = [];
+  for (const ctx of ctxs.values || []) {
+    const res = await jiraRequest(`/rest/api/3/field/${SQUAD_FIELD_ID}/context/${ctx.id}/option?maxResults=1000`);
+    const opciones = res.values || [];
+    const padres = new Map(opciones.filter(o => !o.optionId).map(o => [o.id, o.value]));
+    for (const o of opciones.filter(o => o.optionId && !o.disabled)) {
+      if (padres.has(o.optionId)) pares.push([padres.get(o.optionId), o.value]);
+    }
+  }
+  return pares;
+}
+
+/**
+ * Descubre pares [padre, hijo] vía createmeta del proyecto (solo requiere permiso de crear incidencias).
+ * @returns {Promise<Array<[string,string]>>} Pares padre/hijo.
+ */
+async function descubrirViaCreatemeta() {
+  const tipos = await jiraRequest('/rest/api/3/issue/createmeta/MDSB/issuetypes');
+  const incidente = (tipos.issueTypes || tipos.values || []).find(t => t.name === 'Incident');
+  if (!incidente) return [];
+  const meta = await jiraRequest(`/rest/api/3/issue/createmeta/MDSB/issuetypes/${incidente.id}`);
+  const campo = (meta.fields || meta.values || []).find(f => f.fieldId === SQUAD_FIELD_ID || f.key === SQUAD_FIELD_ID);
+  const pares = [];
+  for (const padre of campo?.allowedValues || []) {
+    for (const hijo of padre.children || []) pares.push([padre.value, hijo.value]);
+  }
+  return pares;
+}
+
+/**
+ * Descubre en runtime las opciones hijo del campo Tribu/Squad: contextos → createmeta → lista estática.
+ * @returns {Promise<{pares:Array<[string,string]>, origen:string}>} Pares padre/hijo y su origen.
+ */
+async function descubrirOpcionesHijo() {
+  for (const [origen, fn] of [['contextos', descubrirViaContextos], ['createmeta', descubrirViaCreatemeta]]) {
+    try {
+      const pares = await fn();
+      if (pares.length > 0) return { pares, origen };
+    } catch (err) {
+      console.warn(`  ⚠️ Descubrimiento por ${origen} no disponible: ${err.message.slice(0, 80)}`);
+    }
+  }
+  return { pares: OPCIONES_HIJO_ESTATICAS, origen: 'lista estática de candidatos' };
+}
+
+/**
+ * Separa las opciones descubiertas en válidas (normalizan a un squad) y descartadas (fuera de la lista).
+ * @param {Array<[string,string]>} pares Pares padre/hijo.
+ * @returns {{validas:Array<{padre:string,hijo:string,squad:string}>, descartadas:string[]}} Resultado.
+ */
+function filtrarOpcionesValidas(pares) {
+  const validas = [];
+  const descartadas = [];
+  for (const [padre, hijo] of pares) {
+    const squad = normalizarSquad(hijo);
+    if (squad) validas.push({ padre, hijo, squad });
+    else descartadas.push(`${padre} → ${hijo}`);
+  }
+  return { validas, descartadas };
+}
+
+/**
+ * Consulta por cascadeOption(padre, hijo) cada opción válida y pre-etiqueta los issues con el squad canónico.
+ * @param {string} baseFilter JQL base.
+ * @param {Set<string>} seenKeys Keys ya vistas.
+ * @param {object[]} allIssues Acumulador de issues.
+ * @returns {Promise<void>}
+ */
+async function consultarSquadsHijo(baseFilter, seenKeys, allIssues) {
+  const { pares, origen } = await descubrirOpcionesHijo();
+  const { validas, descartadas } = filtrarOpcionesValidas(pares);
+  console.log(`  Opciones hijo de Jira (${origen}): ${pares.length}; válidas: ${validas.length}`);
+  if (descartadas.length > 0) console.log(`  Opciones descartadas (fuera de la lista de squads): ${[...new Set(descartadas)].join('; ')}`);
+  for (const op of validas) {
+    const jql = `${baseFilter} AND cf[27826] in cascadeOption("${op.padre}", "${op.hijo}") AND created >= "2024-01-01" ORDER BY created DESC`;
+    try {
+      const issues = await fetchWithJQL(jql);
+      for (const issue of issues) {
+        if (!seenKeys.has(issue.key)) { seenKeys.add(issue.key); allIssues.push(issue); }
+        preTaggedSquads.set(issue.key, op.squad);
+      }
+      console.log(`  ${op.padre} → ${op.hijo} [${op.squad}]: ${issues.length} issues`);
+    } catch (err) {
+      console.warn(`  ⚠️ ${op.padre}/${op.hijo}: ${err.message.slice(0, 80)}`);
+    }
+    await new Promise(r => setTimeout(r, 300));
+  }
+}
 
 /**
  * Criterio de Arrendamiento (aplicación SAI) para 2024-2025, cuando la Tribu/Squad de Jira está vacía.
@@ -448,25 +427,8 @@ async function fetchAllIncidencias() {
   let allIssues = [];
 
   // FASE 1: Queries por squad hijo específico (pre-etiquetado preciso)
-  console.log('Fase 1: Consultando por Squad hijo específico...');
-  for (const sq of SQUAD_QUERIES) {
-    const jql = `${baseFilter} AND cf[27826] in cascadeOption("${sq.parent}", "${sq.child}") AND created >= "2024-01-01" ORDER BY created DESC`;
-    try {
-      const issues = await fetchWithJQL(jql);
-      for (const issue of issues) {
-        if (!seenKeys.has(issue.key)) {
-          seenKeys.add(issue.key);
-          allIssues.push(issue);
-        }
-        // Pre-etiquetar con el producto correcto del squad hijo
-        preTaggedProducts.set(issue.key, sq.producto);
-      }
-      console.log(`  ${sq.parent} → ${sq.child}: ${issues.length} issues (producto: ${sq.producto})`);
-    } catch (err) {
-      console.warn(`  ⚠️ ${sq.parent}/${sq.child}: ${err.message.slice(0, 80)}`);
-    }
-    await new Promise(r => setTimeout(r, 300));
-  }
+  console.log('Fase 1: Descubriendo y consultando Squads hijo (cf[27826])...');
+  await consultarSquadsHijo(baseFilter, seenKeys, allIssues);
   console.log(`  Subtotal Fase 1 (squad hijo): ${allIssues.length}`);
 
   // FASE 2: Queries por tribu padre (captura issues que no tienen hijo definido)
@@ -575,7 +537,7 @@ async function fetchAllIncidencias() {
     console.error(`  ❌ Arrendamiento: ${err.message.slice(0, 100)}`);
   }
   console.log(`\nTotal: ${allIssues.length} incidencias extraídas.`);
-  console.log(`Pre-etiquetadas por squad hijo: ${preTaggedProducts.size}`);
+  console.log(`Pre-etiquetadas por squad hijo: ${preTaggedSquads.size}`);
   return allIssues;
 }
 
@@ -618,6 +580,7 @@ async function main() {
     fs.mkdirSync(path.dirname(outputPath), { recursive: true });
     fs.writeFileSync(outputPath, JSON.stringify(output, null, 2));
 
+    for (const [valor, n] of excluidosPorSquad) console.log(`  Excluidas por squad fuera de lista "${valor}": ${n}`);
     console.log(`\n✅ ${incidencias.length} incidencias clasificadas de ${rawIssues.length} consultadas`);
   } catch (error) {
     console.error('❌ Error:', error.message);

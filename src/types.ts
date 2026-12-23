@@ -2,20 +2,22 @@ export type Producto =
   | 'Autos' | 'SOAT' | 'Hogar' | 'Cumplimiento'
   | 'Obra al día' | 'Cuotas al día' | 'Zonas comunes'
   | 'Pymes' | 'Decenal' | 'Agro' | 'Arrendamiento'
-  | 'Transporte' | 'Maquinaria' | 'Sin clasificar';
-
+  | 'Transporte' | 'Maquinaria' | 'All Risk' | 'Equipo Electrónico'
+  | 'Sin identificar';
 export type Tribu =
-  | 'Tribu de Movilidad'
-  | 'Tribu de Vivienda'
-  | 'Tribu de Empresas'
-  | 'Sin clasificar';
-
+  | 'Movilidad'
+  | 'Vivienda'
+  | 'Empresas'
+  | 'Arrendamiento'
+  | 'Sin identificar';
 export type Squad =
-  | 'Squad Movilidad' | 'Squad Hogar' | 'Squad Copropiedades'
-  | 'Squad Decenal y Maquinaria' | 'Squad Pymes'
-  | 'Squad Cumplimiento' | 'Squad Agro y transporte'
-  | 'Squad Arrendamiento' | 'Sin clasificar';
-
+  | 'Decenal y Maquinaria' | 'Hogar' | 'Copropiedades'
+  | 'Masivos Digitales' | 'Vivienda' | 'Obra al día, Cuotas al día'
+  | 'Movilidad' | 'Flex'
+  | 'Empresas' | 'Cumplimiento' | 'Agro y Transporte'
+  | 'Agro, Transporte y Pymes' | 'Pymes'
+  | 'Arrendamiento - SAI'
+  | 'Sin identificar';
 export type RangoResolucion =
   | 'Mismo día'
   | '1-2 días'
