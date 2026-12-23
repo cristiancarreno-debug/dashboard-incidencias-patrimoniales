@@ -9,12 +9,22 @@
  *    "Aplicaciones Empresariales" para todos los tickets. Coincidencia por palabra completa, sin tildes ni mayúsculas.
  * 2. Sin identificar creada en 2024 (producto, tribu o squad "Sin identificar").
  * 3. Sin identificar creada en 2025/2026 cuyo tema es de equipos o accesos y no de un proceso de negocio.
+ * CIA 2 (productos de salud y vida) se evalúa justo después de PIPOL: categoría/ítem cf[10409], summary y la línea
+ * "Indicar aplicación afectada: …"; aplica a cualquier año y clasificación.
+ * Después de CIA 2 se evalúan dos motivos de aplicaciones que la tribu no administra, también de cualquier año y
+ * clasificación y con las mismas fuentes (categoría cf[10409], summary y línea de aplicación afectada):
+ * - `apps-otra-tribu`: Oracle IPM / Stelent / Stellent (la lleva otra tribu).
+ * - `apps-sin-tribu`: Portal Avalúos, Tienda Seguros y Cien Cuadras (aplicaciones sin tribu).
+ * Coincidencia por palabra completa, sin tildes ni mayúsculas (no subcadenas).
  */
 import { SIN_IDENTIFICAR } from './squads.mjs';
 
 /** Motivos de exclusión. */
 export const MOTIVO = Object.freeze({
   PIPOL: 'pipol',
+  CIA2: 'cia2',
+  APPS_OTRA_TRIBU: 'apps-otra-tribu',
+  APPS_SIN_TRIBU: 'apps-sin-tribu',
   SIN_IDENTIFICAR_2024: 'sin-identificar-2024',
   EQUIPOS_ACCESOS: 'equipos-accesos',
 });
@@ -41,15 +51,27 @@ const SENALES_USUARIO = [
   /\b(?:contrasena|clave)\b/, /\b(?:usuario|cuenta)\s+bloquead[oa]\b/, /\bbloqueo\s+de\s+(?:cuenta|usuario)\b/,
   /\bvpn\b/, /\b(?:impresora|computador|portatil|laptop|teclado|disco\s+duro|equipo\s+de\s+computo)\b/,
   /\blicencia\b/, /\b(?:outlook|gmail|g\s*suite|buzon)\b/,
+  // Acceso ya otorgado que sigue fallando: "recibí el acceso a PYG", "el acceso a PYG", "acceso a la aplicación".
+  /\b(?:recibi|recibio|recibieron|tengo|tiene|dieron|otorgaron)\s+(?:el\s+|mi\s+)?acceso\b/,
+  /\b(?:el\s+)?acceso\s+a\s+(?:pyg|p&g|p\s+y\s+g|la\s+aplicacion|el\s+aplicativo|tronador|simon)\b/,
+  // Error al abrir, visualizar o descargar el archivo de PYG tras acceder.
+  /\b(?:visualiz\w*|descarg\w*|abrir)\s+(?:el\s+|este\s+)?archivo\b/, /\b(?:descargarlo|visualizarlo)\b/,
+  /\bpresent\w*\s+(?:un\s+)?error\s+al\s+(?:visualiz\w*|descarg\w*|abrir)\b/,
+  /\b(?:pyg|p&g|p\s+y\s+g)\b[^\n]*\b(?:error|falla)\b[^\n]*\b(?:abrir|abre|descarg\w*|visualiz\w*)\b/,
 ];
 
 /** Términos que indican un error en un proceso de negocio: vetan el descarte (se conserva el ticket). */
 const SENALES_NEGOCIO = [
   /\b(?:anulad\w*|anulacion\w*|cancelad\w*|cancelador\w*|factura\w*|endoso\w*|tesoreria|deuda|emision|emitir|emiti\w*)\b/,
-  /\b(?:recaudo|recaud\w*|cotiza\w*|renovacion\w*|renovar|siniestro\w*|comision\w*|reaseguro\w*|prima|cartera)\b/,
+  /\b(?:recaudo|recaud\w*|cotizacion\w*|cotizar\w*|renovacion\w*|renovar|siniestro\w*|comision\w*|reaseguro\w*|prima|cartera)\b/,
   /\b(?:liquidacion|conciliacion|ramo|expediente\w*|parametrizacion)\b/,
 ];
 
+/**
+ * Nombres de aplicación o módulo que aparecen en el summary ("INC-SOFTWARE-SIMON - Cotizadores", "SIMON WEB EMISION")
+ * y que no son evidencia de un error de negocio: se quitan antes de buscar términos de negocio.
+ */
+const NOMBRES_APLICACION = /\b(?:simon\s+web\s+(?:emision|ventas|siniestros|reaseguros)|cotizadores?)\b/g;
 /** Encabezados del formulario de la mesa (sin dos puntos). */
 const ENCABEZADO_PLANTILLA = /^(?:datos\s+(?:de\s+)?contacto|segundo\s+filtro|reporte|procedimientos?)\W*$/;
 /** Etiquetas del formulario y datos de contacto: línea "etiqueta … : valor". */
@@ -122,6 +144,67 @@ export function esPipol(inc, descripcion) {
 }
 
 /**
+ * Indica si el texto hace referencia a CIA 2: "CIA 2", "CIA2", "CIA-2", "CIA  2" (sin distinguir mayúsculas ni tildes).
+ * No coincide con "CIA 3", "CIA 20" ni con subcadenas como "ASOCIA 2" o "CIA 2A".
+ * @param {string|null|undefined} texto Texto a revisar.
+ * @returns {boolean} true si hay referencia a CIA 2.
+ */
+export function contieneCia2(texto) {
+  return /(?:^|[^a-z0-9])cia[\s_-]*2(?![a-z0-9])/.test(normalizarTexto(texto));
+}
+/**
+ * Indica si el ticket es de CIA 2 (productos de salud y vida, fuera del alcance de la tribu): categoría/ítem de
+ * configuración cf[10409], summary o la línea "Indicar aplicación afectada: …" de la descripción.
+ * @param {{summary?:string}} inc Incidencia clasificada.
+ * @param {string} descripcion Descripción en texto plano.
+ * @param {string} [categoria] Categoría / Ítem de Configuración (cf[10409]) con padre e hijo.
+ * @returns {boolean} true si corresponde a CIA 2.
+ */
+export function esCia2(inc, descripcion, categoria = '') {
+  const afectada = /indicar\s+aplicacion\s+afectada\s*:([^\n]*)/.exec(normalizarTexto(descripcion))?.[1] ?? '';
+  return [categoria, inc.summary, afectada].some(contieneCia2);
+}
+/**
+ * Línea "Indicar aplicación afectada: …" del formulario de la mesa, normalizada.
+ * @param {string} descripcion Descripción en texto plano.
+ * @returns {string} Valor de la línea o cadena vacía.
+ */
+function aplicacionAfectada(descripcion) {
+  return /indicar\s+aplicacion\s+afectada\s*:([^\n]*)/.exec(normalizarTexto(descripcion))?.[1] ?? '';
+}
+/** Oracle IPM / Stelent / Stellent en summary o aplicación afectada ("IPM" suelto solo cuenta junto a Oracle). */
+const PATRON_ORACLE_IPM = /(?:^|[^a-z0-9])(?:oracle[\s_-]*ipm|stell?ent)(?![a-z0-9])/;
+/** En la categoría cf[10409] el valor "IPM" solo ya identifica la aplicación. */
+const PATRON_IPM_CATEGORIA = /(?:^|[^a-z0-9])ipm(?![a-z0-9])/;
+/** Aplicaciones sin tribu: Portal Avalúos (plural "Avalúos"), Tienda Seguros y Cien/100 Cuadras. */
+const PATRON_APPS_SIN_TRIBU = new RegExp(
+  '(?:^|[^a-z0-9])(?:avaluos|tienda[\\s_-]+seguros|(?:cien|100)[\\s_-]+cuadras)(?![a-z0-9])'
+);
+/**
+ * Indica si el ticket es de Oracle IPM / Stelent / Stellent (aplicación que administra otra tribu): categoría
+ * cf[10409] (padre e hijo), summary o línea "Indicar aplicación afectada: …".
+ * @param {{summary?:string}} inc Incidencia clasificada.
+ * @param {string} descripcion Descripción en texto plano.
+ * @param {string} [categoria] Categoría / Ítem de Configuración (cf[10409]) con padre e hijo.
+ * @returns {boolean} true si corresponde a Oracle IPM / Stelent.
+ */
+export function esOracleIpmStelent(inc, descripcion, categoria = '') {
+  const cat = normalizarTexto(categoria);
+  return PATRON_IPM_CATEGORIA.test(cat) || [cat, normalizarTexto(inc.summary), aplicacionAfectada(descripcion)]
+    .some(t => PATRON_ORACLE_IPM.test(t));
+}
+/**
+ * Indica si el ticket es de Portal Avalúos, Tienda Seguros o Cien Cuadras (aplicaciones sin tribu): categoría
+ * cf[10409], summary o línea "Indicar aplicación afectada: …". El singular "avalúo" (palabra común) no cuenta.
+ * @param {{summary?:string}} inc Incidencia clasificada.
+ * @param {string} descripcion Descripción en texto plano.
+ * @param {string} [categoria] Categoría / Ítem de Configuración (cf[10409]) con padre e hijo.
+ * @returns {boolean} true si corresponde a una de esas aplicaciones.
+ */
+export function esAppSinTribu(inc, descripcion, categoria = '') {
+  return [categoria, inc.summary, aplicacionAfectada(descripcion)].some(t => PATRON_APPS_SIN_TRIBU.test(normalizarTexto(t)));
+}
+/**
  * Indica si la incidencia quedó "Sin identificar" en producto, tribu o squad.
  * @param {{producto?:string,tribu?:string,squad?:string}} inc Incidencia clasificada.
  * @returns {boolean} true si alguno de los tres es "Sin identificar".
@@ -157,7 +240,8 @@ const coincideAlguna = (patrones, texto) => patrones.some(p => p.test(texto));
  * @returns {boolean} true si se debe descartar por equipos/accesos.
  */
 export function esEquiposOAccesos(inc, descripcion) {
-  const texto = normalizarTexto(`${inc.summary ?? ''}\n${limpiarDescripcion(descripcion)}`);
+  const summary = normalizarTexto(inc.summary).replace(NOMBRES_APLICACION, ' ');
+  const texto = `${summary}\n${limpiarDescripcion(descripcion).replace(NOMBRES_APLICACION, ' ')}`;
   if (coincideAlguna(SENALES_NEGOCIO, texto)) return false;
   const grupo = normalizarTexto(inc.grupoAsignacion).trim();
   return GRUPOS_EQUIPOS_ACCESOS.includes(grupo)
@@ -167,12 +251,16 @@ export function esEquiposOAccesos(inc, descripcion) {
 /**
  * Determina si una incidencia ya clasificada se excluye del análisis y por qué motivo.
  * @param {object} inc Incidencia clasificada (summary, createdDate, producto, tribu, squad, grupoAsignacion).
- * @param {{descripcion?:string}} [contexto] Descripción en texto plano (no viaja en el JSON publicado).
+ * @param {{descripcion?:string,categoria?:string}} [contexto] Descripción en texto plano y categoría/ítem cf[10409]
+ *   (no viajan en el JSON publicado).
  * @returns {string|null} Motivo (ver MOTIVO) o null si se conserva.
  */
 export function motivoExclusion(inc, contexto = {}) {
   const descripcion = contexto.descripcion ?? '';
   if (esPipol(inc, descripcion)) return MOTIVO.PIPOL;
+  if (esCia2(inc, descripcion, contexto.categoria)) return MOTIVO.CIA2;
+  if (esOracleIpmStelent(inc, descripcion, contexto.categoria)) return MOTIVO.APPS_OTRA_TRIBU;
+  if (esAppSinTribu(inc, descripcion, contexto.categoria)) return MOTIVO.APPS_SIN_TRIBU;
   if (!esSinIdentificar(inc)) return null;
   const anio = anioCreacion(inc.createdDate);
   if (anio === 2024) return MOTIVO.SIN_IDENTIFICAR_2024;

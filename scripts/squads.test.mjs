@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   normalizarSquad, tribuDeSquad, resolverSquad, derivarTribuSquadPorProducto,
-  determinarProductoDentroDeSquad, SQUAD_TRIBU,
+  determinarProductoDentroDeSquad, SQUAD_TRIBU, mencionaPymes, squadParaPymesSinHijo,
 } from './squads.mjs';
 
 test('variantes de Decenal y Maquinaria se unifican', () => {
@@ -79,4 +79,23 @@ test('todo squad válido tiene tribu y producto resoluble', () => {
     assert.ok(tribuDeSquad(squad));
     assert.ok(determinarProductoDentroDeSquad(squad, 'x'));
   }
+});
+test('mencionaPymes: palabra completa, sin tildes ni mayúsculas, sin subcadenas', () => {
+  for (const t of ['TRONADOR CIA 3-PYMES', 'SIMON - Cotizadores Tranquilidad Pymes', 'pyme', 'PYMES+digital', 'Pymes y Hogar']) assert.equal(mencionaPymes(t), true, t);
+  for (const t of ['Pymesx', 'olympymes', 'Autos', '', null]) assert.equal(mencionaPymes(t), false, String(t));
+});
+test('squad vacío con Pymes inferido por texto → "Agro, Transporte y Pymes" (tribu Empresas)', () => {
+  assert.deepEqual(derivarTribuSquadPorProducto('Pymes'), { tribu: 'Empresas', squad: 'Agro, Transporte y Pymes' });
+  assert.deepEqual(derivarTribuSquadPorProducto('Agro'), { tribu: 'Empresas', squad: 'Agro y Transporte' });
+});
+test('padre "Empresas" sin hijo y producto Pymes → squad "Agro, Transporte y Pymes"; el resto no cambia', () => {
+  const squad = resolverSquad('Empresas', null).squad;
+  const producto = determinarProductoDentroDeSquad(squad, 'inc-software-tronador cia 3-pymes');
+  assert.equal(producto, 'Pymes');
+  assert.equal(squadParaPymesSinHijo(squad, producto, true), 'Agro, Transporte y Pymes');
+  assert.equal(tribuDeSquad('Agro, Transporte y Pymes'), 'Empresas');
+  assert.equal(squadParaPymesSinHijo('Empresas', 'All Risk', true), 'Empresas');
+  assert.equal(squadParaPymesSinHijo('Empresas', 'Pymes', false), 'Empresas');
+  assert.equal(squadParaPymesSinHijo('Hogar', 'Pymes', true), 'Hogar');
+  assert.equal(squadParaPymesSinHijo('Pymes', 'Pymes', true), 'Pymes');
 });

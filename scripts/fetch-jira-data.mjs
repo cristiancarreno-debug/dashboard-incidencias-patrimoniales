@@ -11,7 +11,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import {
   SIN_IDENTIFICAR, normalizarSquad, tribuDeSquad, resolverSquad,
-  derivarTribuSquadPorProducto, determinarProductoDentroDeSquad,
+  derivarTribuSquadPorProducto, determinarProductoDentroDeSquad, mencionaPymes, squadParaPymesSinHijo,
 } from './squads.mjs';
 import { MOTIVO, motivoExclusion, adfATextoPlano } from './exclusiones.mjs';
 
@@ -76,14 +76,16 @@ const excluidosPorSquad = new Map();
 const excluidosPorMotivo = new Map(Object.values(MOTIVO).map(m => [m, []]));
 
 /**
- * Aplica las reglas de exclusión (PIPOL, Sin identificar 2024, equipos/accesos 2025-26) a una incidencia ya clasificada.
+ * Aplica las reglas de exclusión (PIPOL, CIA 2, Oracle IPM/Stelent, Portal Avalúos/Tienda Seguros/Cien Cuadras, Sin identificar 2024, equipos/accesos 2025-26) a una incidencia ya clasificada.
  * @param {object} issue Issue de Jira (aporta la descripción, que no viaja en el JSON publicado).
  * @param {object|null} inc Incidencia clasificada o null si ya se excluyó antes.
  * @returns {object|null} La incidencia o null si se excluye.
  */
 function aplicarExclusiones(issue, inc) {
   if (!inc) return null;
-  const motivo = motivoExclusion(inc, { descripcion: adfATextoPlano(issue.fields.description) });
+  const cat = issue.fields.customfield_10409;
+  const categoria = [cat?.value, cat?.child?.value].filter(Boolean).join(' - ');
+  const motivo = motivoExclusion(inc, { descripcion: adfATextoPlano(issue.fields.description), categoria });
   if (!motivo) return inc;
   excluidosPorMotivo.get(motivo).push(inc.key);
   return null;
@@ -95,6 +97,9 @@ function registrarExclusiones() {
     [MOTIVO.SIN_IDENTIFICAR_2024]: 'Sin identificar 2024',
     [MOTIVO.EQUIPOS_ACCESOS]: 'Sin identificar 2025-26 de equipos/accesos',
     [MOTIVO.PIPOL]: 'PIPOL / SOFTWARE PIPOL',
+    [MOTIVO.CIA2]: 'CIA 2 (salud y vida)',
+    [MOTIVO.APPS_OTRA_TRIBU]: 'Oracle IPM / Stelent (otra tribu)',
+    [MOTIVO.APPS_SIN_TRIBU]: 'Portal Avalúos / Tienda Seguros / Cien Cuadras (sin tribu)',
   };
   for (const [motivo, keys] of excluidosPorMotivo) console.log(`  Excluidas por ${etiquetas[motivo]}: ${keys.length}`);
   const equipos = excluidosPorMotivo.get(MOTIVO.EQUIPOS_ACCESOS);
@@ -164,16 +169,31 @@ function leerPadreHijo(issue) {
 
 /**
  * Clasifica un issue con squad válido informado: tribu derivada del squad y producto por keywords dentro del squad.
+ * Si Jira solo informa el padre "Empresas" (sin hijo) y el producto es Pymes, el squad es "Agro, Transporte y Pymes".
  * @param {object} issue Issue de Jira.
- * @param {string} squad Squad canónico.
+ * @param {string} squadResuelto Squad canónico resuelto.
+ * @param {boolean} hijoVacio true si cf[27826] no trae hijo.
  * @returns {object} Incidencia clasificada.
  */
-function clasificarConSquad(issue, squad) {
+function clasificarConSquad(issue, squadResuelto, hijoVacio) {
   const { summary, cuerpo, itemConfig } = extraerTextos(issue.fields);
-  const producto = determinarProductoDentroDeSquad(squad, `${summary} ${cuerpo} ${itemConfig}`);
+  const producto = determinarProductoDentroDeSquad(squadResuelto, `${summary} ${cuerpo} ${itemConfig}`);
+  const squad = squadParaPymesSinHijo(squadResuelto, producto, hijoVacio);
   return construirIncidencia(issue, { producto, tribu: tribuDeSquad(squad), squad, plataforma: determinarPlataforma(summary) });
 }
 
+/**
+ * Texto donde una mención de Pymes identifica el producto cuando el squad está vacío: summary, categoría/ítem
+ * cf[10409] (padre e hijo) y línea "Indicar aplicación afectada" (no el cuerpo ni los comentarios, para no
+ * reclasificar tickets de otros productos que solo nombran Pymes de pasada).
+ * @param {object} fields Campos del issue.
+ * @returns {string} Texto a revisar.
+ */
+function textoPymes(fields) {
+  const cat = fields.customfield_10409;
+  const afectada = /indicar\s+aplicaci[oó]n\s+afectada\s*:([^\n]*)/i.exec(adfATextoPlano(fields.description))?.[1] ?? '';
+  return [fields.summary, cat?.value, cat?.child?.value, afectada].filter(Boolean).join(' ');
+}
 /**
  * Clasifica un issue con squad VACÍO: detecta producto por keywords (fases existentes) y lo asocia
  * al squad por defecto. Sin asociación → "Sin identificar" (se muestra, no se excluye).
@@ -199,6 +219,7 @@ function clasificarSinSquad(issue) {
       if (general === 'Arrendamiento' && fueraDeCriterio) return null;
       producto = general;
     }
+    if (!producto && mencionaPymes(textoPymes(issue.fields))) producto = 'Pymes';
   }
   if (!producto) return construirIncidencia(issue, { producto: SIN_IDENTIFICAR, tribu: SIN_IDENTIFICAR, squad: SIN_IDENTIFICAR, plataforma });
   if (producto === 'Vida') return construirIncidencia(issue, { producto, tribu: SIN_IDENTIFICAR, squad: SIN_IDENTIFICAR, plataforma });
@@ -223,7 +244,7 @@ function clasificar(issue) {
     excluidosPorSquad.set(squad.valor, (excluidosPorSquad.get(squad.valor) || 0) + 1);
     return null;
   }
-  if (squad.estado === 'valido') return clasificarConSquad(issue, squad.squad);
+  if (squad.estado === 'valido') return clasificarConSquad(issue, squad.squad, !hijo);
   return clasificarSinSquad(issue);
 }
 

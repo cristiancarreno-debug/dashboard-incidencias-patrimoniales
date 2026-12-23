@@ -35,7 +35,8 @@ export const PRODUCTO_SQUAD_DEFAULT = {
   'Zonas comunes': 'Copropiedades',
   'Decenal': 'Decenal y Maquinaria',
   'Maquinaria': 'Decenal y Maquinaria',
-  'Pymes': 'Pymes',
+  // Squad vacío con Pymes inferido por texto: el squad canónico es el combinado (no el legado "Pymes").
+  'Pymes': 'Agro, Transporte y Pymes',
   'Cumplimiento': 'Cumplimiento',
   'Agro': 'Agro y Transporte',
   'Transporte': 'Agro y Transporte',
@@ -124,6 +125,25 @@ export function resolverSquad(padre, hijo) {
   return { estado: 'excluido', valor: padre };
 }
 
+/**
+ * Indica si el texto menciona Pymes como palabra completa ("pymes", "pyme"; no subcadenas), sin tildes ni mayúsculas.
+ * @param {string|null|undefined} texto Texto a revisar (summary, categoría/ítem, aplicación afectada).
+ * @returns {boolean} true si hay mención.
+ */
+export function mencionaPymes(texto) {
+  return /(?:^|[^a-z0-9])pymes?(?![a-z0-9])/.test(normalizarTexto(texto));
+}
+/**
+ * Squad final cuando Jira solo informa el padre "Empresas" (sin hijo) y el producto resulta Pymes: el squad es
+ * "Agro, Transporte y Pymes". Con hijo informado (o cualquier otro squad/producto) no cambia nada.
+ * @param {string} squad Squad canónico resuelto.
+ * @param {string} producto Producto detectado dentro del squad.
+ * @param {boolean} hijoVacio true si cf[27826] no trae valor hijo.
+ * @returns {string} Squad canónico final.
+ */
+export function squadParaPymesSinHijo(squad, producto, hijoVacio) {
+  return hijoVacio && squad === 'Empresas' && producto === 'Pymes' ? 'Agro, Transporte y Pymes' : squad;
+}
 /**
  * Deriva tribu y squad desde el producto (solo para squad vacío en Jira).
  * @param {string} producto Producto detectado por keywords.
