@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SIN_IDENTIFICAR } from './squads.mjs';
-import { MOTIVO, motivoExclusion, esPipol, esCia2, contieneCia2, esOracleIpmStelent, esAppSinTribu, adfATextoPlano, anioCreacion, limpiarDescripcion } from './exclusiones.mjs';
+import { MOTIVO, motivoExclusion, esPipol, esCia2, contieneCia2, esOracleIpmStelent, esAppSinTribu, esAppBatch, adfATextoPlano, anioCreacion, limpiarDescripcion } from './exclusiones.mjs';
 
 const SIN = { producto: SIN_IDENTIFICAR, tribu: SIN_IDENTIFICAR, squad: SIN_IDENTIFICAR };
 const CLASIFICADA = { producto: 'Autos', tribu: 'Movilidad', squad: 'Movilidad' };
@@ -216,4 +216,27 @@ test('prioridad: PIPOL y CIA 2 antes que apps de otra tribu; Oracle IPM antes qu
   assert.equal(motivoExclusion(inc({ summary: 'PIPOL Stelent' }), {}), MOTIVO.PIPOL);
   assert.equal(motivoExclusion(inc({ summary: 'CIA 2 Stelent' }), {}), MOTIVO.CIA2);
   assert.equal(motivoExclusion(inc({ summary: 'Stelent Tienda Seguros' }), {}), MOTIVO.APPS_OTRA_TRIBU);
+});
+
+test('app-batch: excluye "SIMON TEXTO TRONADOR BATCH" de cualquier año y clasificación (MDSB-1074793)', () => {
+  const desc = 'Tipo de aplicación: APP_DESKTOP\nIndicar aplicación afectada: SIMON TEXTO TRONADOR BATCH\nCantidad de usuarios afectados: 1';
+  const summary = 'TRONADOR BATCH  AJDESTE1 CB508153 Refacturación Libranzas';
+  for (const createdDate of ['2024-03-01T10:00:00.000-0500', '2025-06-01T10:00:00.000-0500', '2026-07-08T09:16:34.386-0500']) {
+    assert.equal(motivoExclusion(inc({ ...CLASIFICADA, summary, createdDate }), { descripcion: desc }), MOTIVO.APP_BATCH);
+    assert.equal(motivoExclusion(inc({ ...SIN, summary, createdDate }), { descripcion: desc }), MOTIVO.APP_BATCH);
+  }
+});
+test('app-batch: variantes de mayúsculas, tildes, espacios y guiones', () => {
+  for (const app of ['simon texto tronador batch', 'Simon  Texto   Tronador  Batch ', 'SIMON-TEXTO-TRONADOR-BATCH', 'SIMON_TEXTO_TRONADOR_BATCH', 'SIMÓN TEXTO TRONADOR BATCH']) {
+    assert.equal(esAppBatch({ summary: 'X' }, `Indicar aplicación afectada: ${app}\nReporte`), true, app);
+  }
+  assert.equal(motivoExclusion(inc({ summary: 'INC-SOFTWARE-SIMON TEXTO TRONADOR BATCH' }), {}), MOTIVO.APP_BATCH);
+  assert.equal(motivoExclusion(inc({ summary: 'X' }), { categoria: 'Aplicaciones - Simon Texto Tronador Batch' }), MOTIVO.APP_BATCH);
+});
+test('app-batch: NO excluye "SIMON TEXTO TRONADOR" sin BATCH ni otras aplicaciones SIMON (MDSB-1158803)', () => {
+  for (const app of ['SIMON TEXTO TRONADOR', 'SIMON TEXTO TRONADOR BATCHES', 'SIMON WEB EMISION', 'SIMON', 'SIMON TEXTO BATCH', 'TRONADOR BATCH']) {
+    assert.equal(esAppBatch({ summary: 'X' }, `Indicar aplicación afectada: ${app}\nReporte`), false, app);
+    assert.equal(motivoExclusion(inc({ ...CLASIFICADA, summary: 'Error en cotización' }), { descripcion: `Indicar aplicación afectada: ${app}` }), null, app);
+  }
+  assert.equal(motivoExclusion(inc({ ...CLASIFICADA, summary: 'X' }), { descripcion: PLANTILLA }), null);
 });

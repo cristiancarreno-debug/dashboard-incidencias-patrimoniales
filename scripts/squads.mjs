@@ -49,7 +49,6 @@ export const PRODUCTO_SQUAD_DEFAULT = {
 const KEYWORDS_VIDA = ['protección de crédito', 'proteccion de credito', 'protección de credito', 'proteccion de crédito', 'vida deudor', 'vida deudores'];
 const KEYWORDS_DECENAL = ['decenal', 'anticipo', 'seccion ii', 'sección ii', 'todo riesgo construc'];
 const KEYWORDS_MAQUINARIA = ['maquinaria', 'prod 152', 'producto:152', 'producto 152', 'multiriesgo'];
-const KEYWORDS_CUOTAS = ['cuotas al día', 'cuotas al dia', 'construplan', 'constructor'];
 const KEYWORDS_AGRO = ['agro', 'agrícola', 'agricola', 'planificador'];
 const KEYWORDS_TRANSPORTE = ['transporte', 'prod 40'];
 
@@ -133,6 +132,27 @@ export function resolverSquad(padre, hijo) {
 export function mencionaPymes(texto) {
   return /(?:^|[^a-z0-9])pymes?(?![a-z0-9])/.test(normalizarTexto(texto));
 }
+/** Contexto fuerte de Cuotas al día (sobre texto sin tildes): frases propias del producto o del negocio de copropiedades. */
+const PATRONES_CUOTAS_FUERTES = [
+  /(?:^|[^a-z0-9])cuotas\s+al\s+dia(?![a-z0-9])/,
+  /(?:^|[^a-z0-9])jelpit\s+conjuntos?(?![a-z0-9])/,
+  /(?:^|[^a-z0-9])construplan(?![a-z0-9])/,
+  /(?:^|[^a-z0-9])copropiedad(?:es)?(?![a-z0-9])/,
+  /(?:^|[^a-z0-9])administracion\s+de\s+(?:conjuntos?|propiedad(?:es)?\s+horizontal(?:es)?)(?![a-z0-9])/,
+  /(?:^|[^a-z0-9])propiedad\s+horizontal(?![a-z0-9])/,
+];
+/**
+ * Indica si el texto da CONTEXTO FUERTE de "Cuotas al día": "cuotas al día", "jelpit conjuntos", "construplan",
+ * "jelpit" junto a conjunto/copropiedad, "copropiedad(es)" o administración de conjunto / propiedad horizontal.
+ * Palabras sueltas como "constructor", "conjunto" o "administrador" NO bastan.
+ * @param {string|null|undefined} texto Texto a revisar (cualquier capitalización, con o sin tildes).
+ * @returns {boolean} true si hay contexto fuerte.
+ */
+export function mencionaCuotasAlDia(texto) {
+  const t = String(texto ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  if (PATRONES_CUOTAS_FUERTES.some(p => p.test(t))) return true;
+  return /(?:^|[^a-z0-9])jelpit(?![a-z0-9])/.test(t) && /(?:^|[^a-z0-9])(?:conjuntos?|copropiedad(?:es)?)(?![a-z0-9])/.test(t);
+}
 /**
  * Squad final cuando Jira solo informa el padre "Empresas" (sin hijo) y el producto resulta Pymes: el squad es
  * "Agro, Transporte y Pymes". Con hijo informado (o cualquier otro squad/producto) no cambia nada.
@@ -186,7 +206,7 @@ function productoVivienda(texto) {
   if (texto.includes('hogar')) return 'Hogar';
   if (/obra al d[ií]a/.test(texto)) return 'Obra al día';
   if (texto.includes('zonas comunes')) return 'Zonas comunes';
-  if (contiene(texto, KEYWORDS_CUOTAS)) return 'Cuotas al día';
+  if (mencionaCuotasAlDia(texto)) return 'Cuotas al día';
   if (contiene(texto, KEYWORDS_DECENAL)) return 'Decenal';
   if (contiene(texto, KEYWORDS_MAQUINARIA)) return 'Maquinaria';
   return SIN_IDENTIFICAR;

@@ -15,6 +15,8 @@
  * clasificación y con las mismas fuentes (categoría cf[10409], summary y línea de aplicación afectada):
  * - `apps-otra-tribu`: Oracle IPM / Stelent / Stellent (la lleva otra tribu).
  * - `apps-sin-tribu`: la frase "Portal Avalúos" (no "Avalúos" suelto), Tienda Seguros y Cien Cuadras (aplicaciones sin tribu).
+ * - `app-batch`: la frase completa "SIMON TEXTO TRONADOR BATCH" (proceso batch). "SIMON TEXTO TRONADOR" a secas y otras
+ *   aplicaciones SIMON NO se excluyen por este motivo.
  * Coincidencia por palabra completa, sin tildes ni mayúsculas (no subcadenas).
  */
 import { SIN_IDENTIFICAR } from './squads.mjs';
@@ -25,6 +27,7 @@ export const MOTIVO = Object.freeze({
   CIA2: 'cia2',
   APPS_OTRA_TRIBU: 'apps-otra-tribu',
   APPS_SIN_TRIBU: 'apps-sin-tribu',
+  APP_BATCH: 'app-batch',
   SIN_IDENTIFICAR_2024: 'sin-identificar-2024',
   EQUIPOS_ACCESOS: 'equipos-accesos',
 });
@@ -183,6 +186,19 @@ const PATRON_IPM_CATEGORIA = /(?:^|[^a-z0-9])ipm(?![a-z0-9])/;
 const PATRON_APPS_SIN_TRIBU = new RegExp(
   '(?:^|[^a-z0-9])(?:portal[\\s_-]+avaluos|tienda[\\s_-]+seguros|(?:cien|100)[\\s_-]+cuadras)(?![a-z0-9])'
 );
+/** Frase completa "SIMON TEXTO TRONADOR BATCH" (espacios, guiones o guiones bajos entre palabras). */
+const PATRON_APP_BATCH = /(?:^|[^a-z0-9])simon[\s_-]+texto[\s_-]+tronador[\s_-]+batch(?![a-z0-9])/;
+/**
+ * Indica si el ticket es de la aplicación "SIMON TEXTO TRONADOR BATCH": categoría cf[10409], summary o línea
+ * "Indicar aplicación afectada: …". Exige la frase completa: "SIMON TEXTO TRONADOR" sin BATCH no cuenta.
+ * @param {{summary?:string}} inc Incidencia clasificada.
+ * @param {string} descripcion Descripción en texto plano.
+ * @param {string} [categoria] Categoría / Ítem de Configuración (cf[10409]) con padre e hijo.
+ * @returns {boolean} true si corresponde a SIMON TEXTO TRONADOR BATCH.
+ */
+export function esAppBatch(inc, descripcion, categoria = '') {
+  return [categoria, inc.summary, aplicacionAfectada(descripcion)].some(t => PATRON_APP_BATCH.test(normalizarTexto(t)));
+}
 /**
  * Indica si el ticket es de Oracle IPM / Stelent / Stellent (aplicación que administra otra tribu): categoría
  * cf[10409] (padre e hijo), summary o línea "Indicar aplicación afectada: …".
@@ -264,6 +280,7 @@ export function motivoExclusion(inc, contexto = {}) {
   if (esCia2(inc, descripcion, contexto.categoria)) return MOTIVO.CIA2;
   if (esOracleIpmStelent(inc, descripcion, contexto.categoria)) return MOTIVO.APPS_OTRA_TRIBU;
   if (esAppSinTribu(inc, descripcion, contexto.categoria)) return MOTIVO.APPS_SIN_TRIBU;
+  if (esAppBatch(inc, descripcion, contexto.categoria)) return MOTIVO.APP_BATCH;
   if (!esSinIdentificar(inc)) return null;
   const anio = anioCreacion(inc.createdDate);
   if (anio === 2024) return MOTIVO.SIN_IDENTIFICAR_2024;

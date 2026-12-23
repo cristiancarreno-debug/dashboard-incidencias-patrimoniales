@@ -10,11 +10,11 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import {
-  SIN_IDENTIFICAR, normalizarSquad, tribuDeSquad, resolverSquad,
-  derivarTribuSquadPorProducto, determinarProductoDentroDeSquad, squadParaPymesSinHijo,
+  normalizarSquad, tribuDeSquad, resolverSquad,
+  determinarProductoDentroDeSquad, squadParaPymesSinHijo,
 } from './squads.mjs';
 import { MOTIVO, motivoExclusion, adfATextoPlano } from './exclusiones.mjs';
-import { productoPorMencionPymes } from './pymes.mjs';
+import { clasificarSinSquadPorTexto } from './fallback-texto.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -77,7 +77,7 @@ const excluidosPorSquad = new Map();
 const excluidosPorMotivo = new Map(Object.values(MOTIVO).map(m => [m, []]));
 
 /**
- * Aplica las reglas de exclusión (PIPOL, CIA 2, Oracle IPM/Stelent, Portal Avalúos/Tienda Seguros/Cien Cuadras, Sin identificar 2024, equipos/accesos 2025-26) a una incidencia ya clasificada.
+ * Aplica las reglas de exclusión (PIPOL, CIA 2, Oracle IPM/Stelent, Portal Avalúos/Tienda Seguros/Cien Cuadras, SIMON TEXTO TRONADOR BATCH, Sin identificar 2024, equipos/accesos 2025-26) a una incidencia ya clasificada.
  * @param {object} issue Issue de Jira (aporta la descripción, que no viaja en el JSON publicado).
  * @param {object|null} inc Incidencia clasificada o null si ya se excluyó antes.
  * @returns {object|null} La incidencia o null si se excluye.
@@ -101,6 +101,7 @@ function registrarExclusiones() {
     [MOTIVO.CIA2]: 'CIA 2 (salud y vida)',
     [MOTIVO.APPS_OTRA_TRIBU]: 'Oracle IPM / Stelent (otra tribu)',
     [MOTIVO.APPS_SIN_TRIBU]: 'Portal Avalúos / Tienda Seguros / Cien Cuadras (sin tribu)',
+    [MOTIVO.APP_BATCH]: 'SIMON TEXTO TRONADOR BATCH',
   };
   for (const [motivo, keys] of excluidosPorMotivo) console.log(`  Excluidas por ${etiquetas[motivo]}: ${keys.length}`);
   const equipos = excluidosPorMotivo.get(MOTIVO.EQUIPOS_ACCESOS);
@@ -208,28 +209,15 @@ function clasificarSinSquad(issue) {
   const { summary, cuerpo } = extraerTextos(issue.fields);
   const anio = issue.fields.created ? new Date(issue.fields.created).getFullYear() : 2024;
   const texto = `${summary} ${cuerpo}`.toLowerCase();
-  const fueraDeCriterio = anio <= ARRENDAMIENTO_CRITERIO_HASTA_ANIO && !arrendamientoKeys.has(issue.key);
-  let producto = null;
-  let plataforma = determinarPlataforma(summary);
-  if (anio <= ARRENDAMIENTO_CRITERIO_HASTA_ANIO && arrendamientoKeys.has(issue.key)) {
-    producto = 'Arrendamiento';
-    plataforma = 'SAI';
-  } else {
-    const media = anio <= 2025 ? identificarProductoConfianzaMedia(texto) : null;
-    producto = media && !(media === 'Arrendamiento' && fueraDeCriterio) ? media : null;
-    if (!producto) {
-      const general = identificarProductoGeneral(texto);
-      if (general === 'Arrendamiento' && fueraDeCriterio) return null;
-      producto = general;
-    }
-    producto = productoPorMencionPymes(producto, textosPymes(issue.fields));
-  }
-  if (!producto) return construirIncidencia(issue, { producto: SIN_IDENTIFICAR, tribu: SIN_IDENTIFICAR, squad: SIN_IDENTIFICAR, plataforma });
-  if (producto === 'Vida') return construirIncidencia(issue, { producto, tribu: SIN_IDENTIFICAR, squad: SIN_IDENTIFICAR, plataforma });
-  const { tribu, squad } = derivarTribuSquadPorProducto(producto, texto);
-  return construirIncidencia(issue, { producto: squad === SIN_IDENTIFICAR ? SIN_IDENTIFICAR : producto, tribu, squad, plataforma });
+  const enCriterio = anio <= ARRENDAMIENTO_CRITERIO_HASTA_ANIO;
+  const r = clasificarSinSquadPorTexto({
+    anio, texto, textos: textosPymes(issue.fields),
+    esArrendamiento: enCriterio && arrendamientoKeys.has(issue.key),
+    fueraDeCriterio: enCriterio && !arrendamientoKeys.has(issue.key),
+  });
+  if (!r) return null;
+  return construirIncidencia(issue, { producto: r.producto, tribu: r.tribu, squad: r.squad, plataforma: r.plataforma || determinarPlataforma(summary) });
 }
-
 /**
  * CLASIFICACIÓN:
  * 1. Estado cancelado o Grupo Asignación 2026 no válido → excluir.
@@ -249,59 +237,6 @@ function clasificar(issue) {
   }
   if (squad.estado === 'valido') return clasificarConSquad(issue, squad.squad, !hijo);
   return clasificarSinSquad(issue);
-}
-
-/**
- * Fallback confianza MEDIA: para 2024 donde la tribu generalmente está vacía.
- * Usa keywords más amplios que el fallback estricto.
- */
-function identificarProductoConfianzaMedia(texto) {
-  // Excluir producto Vida (no es de patrimoniales)
-  if (texto.includes('protección de crédito') || texto.includes('proteccion de credito') || texto.includes('protección de credito') || texto.includes('proteccion de crédito') || texto.includes('vida deudor') || texto.includes('vida deudores')) return 'Vida';
-  if (texto.includes('equipo electr') || texto.includes('equipo electrónico') || texto.includes('equipo electronico') || texto.includes('prod 200') || texto.includes('producto 200')) return 'Equipo Electrónico';
-  if (texto.includes('all risk') || texto.includes('allrisk') || texto.includes('prod 76') || texto.includes('producto 76')) return 'All Risk';
-  if (texto.includes('soat') || texto.includes('recaudo electr')) return 'SOAT';
-  if (texto.includes('autos') || texto.includes('auto ') || texto.includes('cotizadores autos') || texto.includes('cotizador autos') || texto.includes('tronador banca') || texto.includes('banca + movilidad') || texto.includes('ventadigitalautos')) return 'Autos';
-  if (texto.includes('hogar') || texto.includes('cotizadores hogar')) return 'Hogar';
-  if (texto.includes('cumplimiento') || texto.includes('simon - cumplimiento')) return 'Cumplimiento';
-  if (texto.includes('pymes') || texto.includes('pyme') || texto.includes('jelpit pymes')) return 'Pymes';
-  if (texto.includes('agro') || texto.includes('agrícola') || texto.includes('agricola') || texto.includes('planificador agr')) return 'Agro';
-  if (texto.includes('transporte') || texto.includes('prod 40')) return 'Transporte';
-  if (texto.includes('maquinaria') || texto.includes('prod 152') || texto.includes('producto:152') || texto.includes('producto 152') || texto.includes('multiriesgo')) return 'Maquinaria';
-  if (texto.includes('decenal') || texto.includes('anticipo') || texto.includes('seccion ii') || texto.includes('sección ii') || texto.includes('todo riesgo construc')) return 'Decenal';
-  if (texto.includes('zonas comunes') || texto.includes('copropiedades')) return 'Zonas comunes';
-  if (texto.includes('obra al día') || texto.includes('obra al dia')) return 'Obra al día';
-  if (texto.includes('cuotas al día') || texto.includes('cuotas al dia') || texto.includes('jelpit conjuntos') || texto.includes('construplan') || texto.includes('constructor')) return 'Cuotas al día';
-  if (texto.includes('arrendamiento') || texto.includes('sai web') || texto.includes('sai ') || texto.includes('libertador') || texto.includes('sios')) return 'Arrendamiento';
-  return null;
-}
-
-/**
- * Fallback: identifica producto por keywords cuando NO hay tribu de Jira.
- * Más estricto - solo clasifica si hay alta confianza.
- */
-function identificarProductoGeneral(texto) {
-  // Excluir producto Vida (no es de patrimoniales)
-  if (texto.includes('protección de crédito') || texto.includes('proteccion de credito') || texto.includes('protección de credito') || texto.includes('proteccion de crédito') || texto.includes('vida deudor') || texto.includes('vida deudores')) return 'Vida';
-  // Keywords específicos (alta confianza)
-  if (texto.includes('all risk') || texto.includes('allrisk') || texto.includes('prod 76') || texto.includes('producto 76')) return 'All Risk';
-  if (texto.includes('cotizadores autos') || texto.includes('cotizador autos')) return 'Autos';
-  if (texto.includes('simon - soat') || texto.includes('simon-soat') || texto.includes('soat falabella') || texto.includes('ventasoatdigital')) return 'SOAT';
-  if (texto.includes('cotizadores hogar') || texto.includes('cotizador hogar')) return 'Hogar';
-  if (texto.includes('simon - cumplimiento') || texto.includes('simon-cumplimiento')) return 'Cumplimiento';
-  if (texto.includes('cotizadores pymes') || texto.includes('pymes + digital') || texto.includes('tranquilidad pymes')) return 'Pymes';
-  if (texto.includes('cotizadores agro') || texto.includes('planificador agrícola') || texto.includes('planificador agricola')) return 'Agro';
-  if (texto.includes('jelpit conjuntos cuotas') || texto.includes('jelpit conjuntos recaudo')) return 'Cuotas al día';
-  if (texto.includes('jelpit pymes')) return 'Pymes';
-  if (texto.includes('obra al día') || texto.includes('obra al dia')) return 'Obra al día';
-  if (texto.includes('ventadigitalautos')) return 'Autos';
-  if (texto.includes('tronador banca + movilidad') || texto.includes('tronador banca +movilidad')) return 'Autos';
-  if (texto.includes('sai web') || texto.includes('sai ')) return 'Arrendamiento';
-  if (texto.includes('sios')) return 'Arrendamiento';
-  if (texto.includes('recaudo electrónico soat') || texto.includes('recaudo electronico soat')) return 'SOAT';
-
-  // No se puede determinar con confianza
-  return null;
 }
 
 // ============ JIRA API ============
@@ -552,7 +487,7 @@ async function fetchAllIncidencias() {
     { keyword: 'hogar', producto: 'Hogar' },
     { keyword: 'SOAT', producto: 'SOAT' },
     { keyword: 'construplan', producto: 'Cuotas al día' },
-    { keyword: 'constructor', producto: 'Cuotas al día' },
+    { keyword: 'motor avalúos', producto: 'Hogar' },
     { keyword: 'zonas comunes', producto: 'Zonas comunes' },
     { keyword: 'all risk', producto: 'All Risk' },
     { keyword: 'equipo electrónico', producto: 'Equipo Electrónico' },
